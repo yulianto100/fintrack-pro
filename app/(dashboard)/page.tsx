@@ -9,7 +9,7 @@ import { useGoldPrices, useStockPrices } from '@/hooks/usePrices'
 import { useBalanceVisibility } from '@/hooks/useBalanceVisibility'
 import { useCountUp } from '@/hooks/useCountUp'
 import { getCurrentMonth } from '@/lib/utils'
-import { isExpenseForSummary, isExpenseForWalletBalance } from '@/lib/transaction-rules'
+import { isExpenseForSummary, isExpenseForWalletBalance, isIncomeForWalletBalance } from '@/lib/transaction-rules'
 import type {
   Transaction, GoldHolding, StockHolding,
   Deposit, BudgetStatus, SBNHolding, ReksadanaHolding,
@@ -99,14 +99,16 @@ export default function DashboardPage() {
       else if (acc.type === 'ewallet') balances.ewallet += acc.balance ?? 0
     }
 
-    // Cash: from transactions (no sub-account concept)
+    // Cash: from transactions (no sub-account concept). Transfer in/out must be handled independently.
     allTx.forEach((t) => {
-      if (t.type === 'income' && t.wallet === 'cash') {
+      if (isIncomeForWalletBalance(t) && t.wallet === 'cash') {
         balances.cash += t.amount
-      } else if (isExpenseForWalletBalance(t) && t.wallet === 'cash') {
+      }
+      if (isExpenseForWalletBalance(t) && t.wallet === 'cash') {
         balances.cash -= t.amount
-      } else if (t.type === 'transfer' && t.wallet === 'cash') {
-        balances.cash -= t.amount
+      }
+      if (t.type === 'transfer') {
+        if (t.wallet === 'cash') balances.cash -= t.amount
         if (t.toWallet === 'cash') balances.cash += t.amount
       }
     })
