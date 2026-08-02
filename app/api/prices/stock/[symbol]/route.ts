@@ -1,11 +1,50 @@
 import { NextResponse } from 'next/server'
 import { getServerCache, setServerCache } from '@/lib/cache'
 import type { StockPrice } from '@/types'
+import { getZpiClient, normalizeIdxSymbol, stripIdxSuffix, type ZpiYahooQuoteItem, type ZpiYahooQuoteResponse } from '@/lib/zpi'
 
 const CACHE_TTL = 15 // 15 seconds for stocks
 
+// Method 0 (PRIMARY): ZPI Yahoo Finance aggregator
+async function fetchStockPriceZpi(symbol: string): Promise<StockPrice | null> {
+  try {
+    const zpi = getZpiClient()
+    if (!zpi) return null
+
+    const yahooSymbol = normalizeIdxSymbol(symbol)
+    const res = await zpi.run<ZpiYahooQuoteResponse>('finance:yahoo-finance', 'quote', {
+      symbols: yahooSymbol,
+    })
+
+    const item: ZpiYahooQuoteItem | undefined = res?.items?.[0]
+    if (!item) return null
+
+    const currentPrice = item.last ?? 0
+    const previousClose = currentPrice - (item.change ?? 0)
+    const change = item.change ?? 0
+    const changePercent = item.changePercent ?? (previousClose ? (change / previousClose) * 100 : 0)
+
+    return {
+      symbol: stripIdxSuffix(item.symbol || symbol),
+      name: item.name || symbol,
+      currentPrice,
+      change,
+      changePercent,
+      volume: item.volume,
+      updatedAt: new Date().toISOString(),
+    }
+  } catch (error) {
+    console.warn(`[zpi:yahoo] fetch failed for ${symbol}:`, error instanceof Error ? error.message : error)
+    return null
+  }
+}
+
 async function fetchStockPrice(symbol: string): Promise<StockPrice | null> {
-  // Method 1: Yahoo Finance (via unofficial API)
+  // Method 0 (PRIMARY): ZPI Yahoo Finance aggregator
+  const zpiPrice = await fetchStockPriceZpi(symbol)
+  if (zpiPrice) return zpiPrice
+
+  // Method 1: Yahoo Finance (via unofficial API) — FALLBACK
   try {
     const yahooSymbol = symbol.endsWith('.JK') ? symbol : `${symbol}.JK`
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${yahooSymbol}?interval=1d&range=1d`
@@ -44,7 +83,7 @@ async function fetchStockPrice(symbol: string): Promise<StockPrice | null> {
     console.error(`Yahoo Finance error for ${symbol}:`, error)
   }
   
-  // Method 2: Alpha Vantage (if API key provided)
+  // Method 2: Alpha Vantage (if API key provided) — FALLBACK 2
   if (process.env.ALPHA_VANTAGE_API_KEY) {
     try {
       const url = `https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=${symbol}.JK&apikey=${process.env.ALPHA_VANTAGE_API_KEY}`

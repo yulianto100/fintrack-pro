@@ -14,8 +14,16 @@ import {
 } from 'lucide-react'
 
 // ─────────────────────────────────────────────────────────────
-// Types
+// Helpers
 // ─────────────────────────────────────────────────────────────
+function renderInsightText(text: string): React.ReactNode[] {
+  return text.split(/(<strong>|<\/strong>)/g).reduce<React.ReactNode[]>((nodes, part, index, parts) => {
+    if (!part || part === '<strong>' || part === '</strong>') return nodes
+    const isStrong = parts[index - 1] === '<strong>'
+    nodes.push(isStrong ? <strong key={index}>{part}</strong> : part)
+    return nodes
+  }, [])
+}
 export type BadgeVariant = 'safe' | 'warn' | 'danger'
 
 export interface InsightLine {
@@ -213,8 +221,9 @@ export function InsightStrip({ lines }: { lines: InsightLine[] }) {
             <p
               className="text-[12px] font-medium leading-snug truncate"
               style={{ color: 'var(--account-strip-text, var(--text-muted))' }}
-              dangerouslySetInnerHTML={{ __html: current.text ?? '' }}
-            />
+            >
+              {renderInsightText(current.text ?? '')}
+            </p>
           </div>
           {current.cta && (
             <button

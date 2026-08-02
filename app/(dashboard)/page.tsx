@@ -37,6 +37,7 @@ export default function DashboardPage() {
   const requestedAction = searchParams.get('action')
 
   const { data: allTx, refetch: refetchAllTx } = useApiList<Transaction>('/api/transactions?limit=500', { refreshMs: 60000 })
+  const { data: walletAccounts, refetch: refetchWalletAccounts } = useApiList<{ id: string; name: string; type: 'bank' | 'ewallet'; balance: number }>('/api/wallet-accounts', { refreshMs: 30000 })
   const { data: goldHoldings, refetch: refetchGoldHoldings } = useApiList<GoldHolding>('/api/portfolio/gold', { refreshMs: 60000 })
   const { data: stocks, refetch: refetchStocks } = useApiList<StockHolding>('/api/portfolio/stocks', { refreshMs: 60000 })
   const { data: deposits, refetch: refetchDeposits } = useApiList<Deposit>('/api/portfolio/deposits?status=all', { refreshMs: 60000 })
@@ -50,6 +51,7 @@ export default function DashboardPage() {
 
   const refreshDashboard = useCallback(async () => {
     refetchAllTx()
+    refetchWalletAccounts()
     refetchGoldHoldings()
     refetchStocks()
     refetchDeposits()
@@ -67,6 +69,7 @@ export default function DashboardPage() {
     refetchSbn,
     refetchStockPrices,
     refetchStocks,
+    refetchWalletAccounts,
   ])
 
   useEffect(() => {
@@ -89,19 +92,27 @@ export default function DashboardPage() {
   const walletBalances = useMemo(() => {
     const balances = { cash: 0, bank: 0, ewallet: 0 }
 
+    // Source of truth: recomputed wallet account balances (same as Akun page)
+    const accounts = walletAccounts ?? []
+    for (const acc of accounts) {
+      if (acc.type === 'bank')    balances.bank    += acc.balance ?? 0
+      else if (acc.type === 'ewallet') balances.ewallet += acc.balance ?? 0
+    }
+
+    // Cash: from transactions (no sub-account concept)
     allTx.forEach((t) => {
-      if (t.type === 'income' && t.wallet) {
-        balances[t.wallet as keyof typeof balances] += t.amount
-      } else if (isExpenseForWalletBalance(t) && t.wallet) {
-        balances[t.wallet as keyof typeof balances] -= t.amount
-      } else if (t.type === 'transfer' && t.wallet) {
-        balances[t.wallet as keyof typeof balances] -= t.amount
-        if (t.toWallet) balances[t.toWallet as keyof typeof balances] += t.amount
+      if (t.type === 'income' && t.wallet === 'cash') {
+        balances.cash += t.amount
+      } else if (isExpenseForWalletBalance(t) && t.wallet === 'cash') {
+        balances.cash -= t.amount
+      } else if (t.type === 'transfer' && t.wallet === 'cash') {
+        balances.cash -= t.amount
+        if (t.toWallet === 'cash') balances.cash += t.amount
       }
     })
 
     return balances
-  }, [allTx])
+  }, [allTx, walletAccounts])
 
   const goldValue = useMemo(
     () => goldHoldings.reduce((sum, h) => sum + h.grams * (goldPrices?.[h.source]?.sellPrice || 0), 0),

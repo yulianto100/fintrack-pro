@@ -1,14 +1,55 @@
 import { NextResponse } from 'next/server'
 import { getServerCache, setServerCache } from '@/lib/cache'
 import type { StockPrice } from '@/types'
+import { getZpiClient, normalizeIdxSymbol, stripIdxSuffix, type ZpiYahooQuoteResponse } from '@/lib/zpi'
 
-async function fetchStockPrice(symbol: string): Promise<StockPrice | null> {
+const CACHE_TTL = 15
+
+function toStockPrice(item: NonNullable<ZpiYahooQuoteResponse['items']>[number], fallbackSymbol: string): StockPrice | null {
+  const currentPrice = item.last ?? 0
+  if (!currentPrice) return null
+  const change = item.change ?? 0
+  const previousClose = currentPrice - change
+  return {
+    symbol: stripIdxSuffix(item.symbol || fallbackSymbol),
+    name: item.name || fallbackSymbol,
+    currentPrice,
+    change,
+    changePercent: item.changePercent ?? (previousClose ? (change / previousClose) * 100 : 0),
+    volume: item.volume,
+    updatedAt: new Date().toISOString(),
+  }
+}
+
+async function fetchStockPricesZpi(symbols: string[]): Promise<Record<string, StockPrice | null> | null> {
   try {
-    const yahooSymbol = `${symbol}.JK`
+    const zpi = getZpiClient()
+    if (!zpi) return null
+    const yahooSymbols = symbols.map(normalizeIdxSymbol)
+    const res = await zpi.run<ZpiYahooQuoteResponse>('finance:yahoo-finance', 'quote', {
+      symbols: yahooSymbols.join(','),
+    })
+    const out: Record<string, StockPrice | null> = {}
+    for (const symbol of symbols) out[symbol.toUpperCase()] = null
+    for (const item of res.items || []) {
+      const key = stripIdxSuffix(item.symbol || '').toUpperCase()
+      const price = toStockPrice(item, key)
+      if (key) out[key] = price
+    }
+    return out
+  } catch (error) {
+    console.warn('[zpi:yahoo:batch] fetch failed:', error instanceof Error ? error.message : error)
+    return null
+  }
+}
+
+async function fetchStockPriceFallback(symbol: string): Promise<StockPrice | null> {
+  try {
+    const yahooSymbol = normalizeIdxSymbol(symbol)
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${yahooSymbol}?interval=1d&range=1d`
     const res = await fetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
-      next: { revalidate: 15 },
+      next: { revalidate: CACHE_TTL },
     })
     if (!res.ok) return null
     const data = await res.json()
@@ -18,15 +59,17 @@ async function fetchStockPrice(symbol: string): Promise<StockPrice | null> {
     const previousClose = meta.previousClose || meta.chartPreviousClose
     const change = currentPrice - previousClose
     return {
-      symbol,
+      symbol: stripIdxSuffix(symbol),
       name: meta.longName || meta.shortName || symbol,
       currentPrice,
       change,
-      changePercent: (change / previousClose) * 100,
+      changePercent: previousClose ? (change / previousClose) * 100 : 0,
       volume: meta.regularMarketVolume,
       updatedAt: new Date().toISOString(),
     }
-  } catch { return null }
+  } catch {
+    return null
+  }
 }
 
 export async function POST(request: Request) {
@@ -36,19 +79,39 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'symbols array required' }, { status: 400 })
     }
 
+    const uniqueSymbols = [...new Set(symbols.map((s: string) => s.toUpperCase()))]
     const prices: Record<string, StockPrice | null> = {}
+    const misses: string[] = []
+
+    for (const symbol of uniqueSymbols) {
+      const key = `stock_${symbol}`
+      const cached = getServerCache<StockPrice>(key)
+      if (cached) prices[symbol] = cached
+      else misses.push(symbol)
+    }
+
+    const zpiPrices = misses.length ? await fetchStockPricesZpi(misses) : null
+    if (zpiPrices) {
+      for (const symbol of misses) {
+        const data = zpiPrices[symbol]
+        if (data) {
+          setServerCache(`stock_${symbol}`, data, CACHE_TTL)
+          prices[symbol] = data
+        }
+      }
+    }
+
     await Promise.all(
-      symbols.map(async (symbol: string) => {
-        const key = `stock_${symbol.toUpperCase()}`
-        const cached = getServerCache<StockPrice>(key)
-        if (cached) { prices[symbol.toUpperCase()] = cached; return }
-        const data = await fetchStockPrice(symbol)
-        if (data) setServerCache(key, data, 15)
-        prices[symbol.toUpperCase()] = data
-      })
+      misses
+        .filter((symbol) => !(symbol in prices))
+        .map(async (symbol) => {
+          const data = await fetchStockPriceFallback(symbol)
+          if (data) setServerCache(`stock_${symbol}`, data, CACHE_TTL)
+          prices[symbol] = data
+        })
     )
 
-    return NextResponse.json({ success: true, data: prices })
+    return NextResponse.json({ success: true, data: prices, provider: zpiPrices ? 'zpi' : 'fallback' })
   } catch {
     return NextResponse.json({ success: false, error: 'Failed' }, { status: 500 })
   }
