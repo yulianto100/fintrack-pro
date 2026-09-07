@@ -35,7 +35,7 @@ export async function GET(request: Request) {
         const due = parseDateKey(bill.dueDate)
         due.setHours(0, 0, 0, 0)
         const days = Math.floor((due.getTime() - today.getTime()) / 86400000)
-        if (days > 3 || days < -1) continue
+        if (days > 3) continue
 
         const title = days < 0
           ? `Tagihan ${bill.name} terlewat`
@@ -43,7 +43,7 @@ export async function GET(request: Request) {
             ? `Tagihan ${bill.name} jatuh tempo hari ini`
             : `Tagihan ${bill.name} ${days} hari lagi`
 
-        await persistNotificationOnce(userId, `bill_${bill.id}_d${days}`, {
+        await persistNotificationOnce(userId, `bill_${bill.id}_${days < 0 ? 'overdue' : `d${days`}`, {
           type: 'bill_due',
           title,
           message: `Rp ${bill.amount.toLocaleString('id-ID')}`,

@@ -51,42 +51,54 @@ export async function POST(request: Request) {
     const db  = getAdminDatabase()
     const amt = Number(amount)
 
-    // ── 1. Balance check for sender ──────────────────────────────────────────
-    const txSnap = await db.ref(`users/${senderId}/transactions`).get()
-    let currentBalance = 0
+    // ── 1. Atomic balance check & deduct using Firebase transaction ──────────
+    const senderBalanceRef = db.ref(`users/${senderId}/walletAccounts/${fromWalletAccountId || fromWallet}/balance`)
+    let transactionResult
 
-    if (txSnap.exists()) {
-      const allTx: Transaction[] = Object.values(txSnap.val())
+    // If using specific account, use its balance; if using generic wallet type, use its balance too
+    const balancePath = fromWalletAccountId
+      ? `users/${senderId}/walletAccounts/${fromWalletAccountId}/balance`
+      : `users/${senderId}/walletAccounts/${fromWallet}/balance`
 
-      if (fromWalletAccountId) {
-        // Specific account balance
-        allTx.forEach((tx) => {
-          if (tx.type === 'income' && tx.walletAccountId === fromWalletAccountId) currentBalance += tx.amount
-          if (isExpenseForWalletBalance(tx) && tx.walletAccountId === fromWalletAccountId) currentBalance -= tx.amount
-          if (tx.type === 'transfer') {
-            if (tx.walletAccountId   === fromWalletAccountId) currentBalance -= tx.amount
-            if (tx.toWalletAccountId === fromWalletAccountId) currentBalance += tx.amount
-          }
-        })
-      } else {
-        // Generic wallet type balance
-        allTx.forEach((tx) => {
-          if (tx.type === 'income' && tx.wallet === fromWallet) currentBalance += tx.amount
-          if (isExpenseForWalletBalance(tx) && tx.wallet === fromWallet) currentBalance -= tx.amount
-          if (tx.type === 'transfer') {
-            if (tx.wallet   === fromWallet && !tx.walletAccountId)   currentBalance -= tx.amount
-            if (tx.toWallet === fromWallet && !tx.toWalletAccountId) currentBalance += tx.amount
-          }
-        })
-      }
-    }
+    // Create/ensure balance node exists before transaction
+    const currentSnap = await db.ref(balancePath).get()
+    const currentBalance = currentSnap.exists() ? Number(currentSnap.val() || 0) : 0
 
-    if (currentBalance < amt)
+    if (currentBalance < amt) {
       return NextResponse.json({
         success: false,
         error: `Saldo tidak cukup. Saldo tersedia: Rp ${currentBalance.toLocaleString('id-ID')}`,
         currentBalance,
       }, { status: 400 })
+    }
+
+    // Atomic deduction via transaction
+    const txResult = await db.ref(balancePath).transaction(currentBal => {
+      const bal = currentBal || 0
+      if (bal < amt) return null // abort
+      return bal - amt
+    })
+
+    if (!txResult.committed) {
+      const snap = await db.ref(balancePath).get()
+      const bal = snap.exists() ? Number(snap.val() || 0) : 0
+      return NextResponse.json({
+        success: false,
+        error: `Saldo tidak cukup. Saldo tersedia: Rp ${bal.toLocaleString('id-ID')}`,
+        currentBalance: bal,
+      }, { status: 400 })
+    }
+
+    const newSenderBalance = txResult.snapshot.val() as number
+
+    // ── Validate recipient wallet account belongs to recipient ───────────────
+    const receiverAcctSnap = await db.ref(`users/${toUserId}/walletAccounts/${toWalletAccountId}`).get()
+    if (!receiverAcctSnap.exists()) {
+      return NextResponse.json({
+        success: false,
+        error: 'Akun tujuan penerima tidak valid',
+      }, { status: 400 })
+    }
 
     // ── 2. Get sender username ───────────────────────────────────────────────
     const senderAuthSnap = await db.ref(`users/${senderId}/auth`).get()

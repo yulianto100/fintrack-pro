@@ -261,13 +261,42 @@ export async function PUT(request: Request) {
     if (!Array.isArray(transactions))
       return NextResponse.json({ success: false, error: 'transactions array required' }, { status: 400 })
 
+    const MAX_ITEMS = 100
+    if (transactions.length === 0)
+      return NextResponse.json({ success: false, error: 'transactions array kosong' }, { status: 400 })
+    if (transactions.length > MAX_ITEMS)
+      return NextResponse.json({ success: false, error: `Maksimal ${MAX_ITEMS} transaksi per request` }, { status: 400 })
+
     const db    = getAdminDatabase()
     const ref   = db.ref(`users/${userId}/transactions`)
     const batch: Record<string, Transaction> = {}
-    transactions.forEach((t: Partial<Transaction>) => {
+
+    const errors: string[] = []
+    transactions.forEach((t: Partial<Transaction>, idx: number) => {
+      const id = t.id || `row_${idx}`
+      if (t.userId && t.userId !== userId) {
+        errors.push(`row ${idx}: userId tidak valid`)
+        return
+      }
+      if (t.amount === undefined || Number(t.amount) <= 0) {
+        errors.push(`row ${idx}: amount harus > 0`)
+        return
+      }
+      if (t.type && !['income', 'expense', 'transfer', 'credit_expense', 'loan_given', 'loan_repayment', 'loan_writeoff'].includes(t.type)) {
+        errors.push(`row ${idx}: type tidak valid`)
+        return
+      }
+      if (t.categoryId && typeof t.categoryId !== 'string') {
+        errors.push(`row ${idx}: categoryId harus string`)
+        return
+      }
       const key = ref.push().key!
-      batch[key] = { ...t, id: key, userId, createdAt: t.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() } as Transaction
+      batch[key] = { ...t, userId, createdAt: t.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() } as Transaction
     })
+
+    if (errors.length > 0)
+      return NextResponse.json({ success: false, error: 'Validasi gagal', errors }, { status: 400 })
+
     await ref.update(batch)
     return NextResponse.json({ success: true, data: { imported: transactions.length } })
   } catch (err) {

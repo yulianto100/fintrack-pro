@@ -52,12 +52,30 @@ export async function DELETE(_request: Request, { params }: { params: { id: stri
     if (txSnap.exists()) {
       const transactions: Transaction[] = Object.values(txSnap.val())
 
-      const linkedTx = transactions.filter(
+      // Check by walletAccountId
+      const linkedByAccount = transactions.filter(
         (tx) => tx.walletAccountId === id || tx.toWalletAccountId === id
       )
 
+      // Also check for transactions that reference this account's wallet type (no walletAccountId)
+      const linkedTx: Transaction[] = [...linkedByAccount]
+
+      if (linkedByAccount.length === 0) {
+        const accSnap = await db.ref(`users/${userId}/walletAccounts/${id}`).get()
+        if (accSnap.exists()) {
+          const acc = accSnap.val() as { name?: string; type?: string }
+          const walletType = acc.type
+          const walletName = acc.name
+          if (walletType && walletName) {
+            const linkedByWallet = transactions.filter(
+              (tx) => tx.wallet === walletType && !tx.walletAccountId
+            )
+            linkedTx.push(...linkedByWallet)
+          }
+        }
+      }
+
       if (linkedTx.length > 0) {
-        // Get account name for the error message
         const accSnap = await db.ref(`users/${userId}/walletAccounts/${id}`).get()
         const accName = accSnap.exists() ? accSnap.val().name : 'Akun ini'
 
