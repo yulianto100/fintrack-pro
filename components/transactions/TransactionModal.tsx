@@ -127,6 +127,7 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
   const [lookupLoading,   setLookupLoading  ] = useState(false)
   const [toExtAccountId,  setToExtAccountId ] = useState('')
   const [toExtWalletType, setToExtWalletType] = useState('')
+  const externalRequestIdRef = useRef(crypto.randomUUID())
   const lookupDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
@@ -382,6 +383,7 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
       const res  = await fetch('/api/transfers/external', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          requestId: externalRequestIdRef.current,
           amount: raw,
           fromWallet: wallet,
           fromWalletAccountId: walletAccountId || undefined,

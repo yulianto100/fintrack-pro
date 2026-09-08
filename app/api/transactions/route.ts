@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { acquireFinancialLocks } from '@/lib/financial-lock'
+import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
 import { isExpenseForSummary } from '@/lib/transaction-rules'
 import { persistNotificationOnce } from '@/lib/notifications-store'
 import type { BudgetCategory, Transaction } from '@/types'
@@ -119,10 +121,21 @@ export async function POST(request: Request) {
     // System-generated transactions (sell proceeds, maturity payouts) bypass categoryId
     const isSystemTransaction = body.isSystemTransaction === true
 
-    if (!type)                           return NextResponse.json({ success: false, error: 'Tipe wajib diisi' },         { status: 400 })
-    if (!amount || Number(amount) <= 0)  return NextResponse.json({ success: false, error: 'Jumlah tidak valid' },       { status: 400 })
-    if (!date)                           return NextResponse.json({ success: false, error: 'Tanggal wajib diisi' },      { status: 400 })
-    if (!wallet && !isCreditCardExpense) return NextResponse.json({ success: false, error: 'Wallet wajib dipilih' },     { status: 400 })
+    const validTypes = ['income', 'expense', 'transfer', 'credit_expense', 'loan_given', 'loan_repayment', 'loan_writeoff']
+    const validWallets = ['cash', 'bank', 'ewallet']
+    const amt = Number(amount)
+    if (!validTypes.includes(type))
+      return NextResponse.json({ success: false, error: 'Tipe transaksi tidak valid' }, { status: 400 })
+    if (!Number.isFinite(amt) || amt <= 0)
+      return NextResponse.json({ success: false, error: 'Jumlah tidak valid' }, { status: 400 })
+    if (!date || typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date))
+      return NextResponse.json({ success: false, error: 'Tanggal tidak valid' }, { status: 400 })
+    if (!wallet && !isCreditCardExpense)
+      return NextResponse.json({ success: false, error: 'Wallet wajib dipilih' }, { status: 400 })
+    if (wallet && !validWallets.includes(wallet))
+      return NextResponse.json({ success: false, error: 'Wallet tidak valid' }, { status: 400 })
+    if (toWallet && !validWallets.includes(toWallet))
+      return NextResponse.json({ success: false, error: 'Wallet tujuan tidak valid' }, { status: 400 })
     if (isCreditCardExpense && !body.creditCardId)
       return NextResponse.json({ success: false, error: 'Kartu kredit wajib dipilih' }, { status: 400 })
     if (!categoryId && type !== 'transfer' && !isSystemTransaction)
@@ -131,37 +144,45 @@ export async function POST(request: Request) {
     if (type === 'transfer' && walletAccountId && toWalletAccountId && walletAccountId === toWalletAccountId)
       return NextResponse.json({ success: false, error: 'Akun asal dan tujuan tidak boleh sama' }, { status: 400 })
 
-    const db  = getAdminDatabase()
-    const amt = Number(amount)
+    const db = getAdminDatabase()
+    const needsBalanceCheck = (type === 'expense' || type === 'transfer') && !isCreditCardExpense
+    const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!releaseLock)
+      return NextResponse.json({ success: false, error: 'Transaksi sedang diproses' }, { status: 409 })
+
+    try {
+    const openingBalance = walletAccountId
+      ? await ensureOpeningBalance(db, userId, wallet, walletAccountId)
+      : 0
+    const accountIds = [...new Set([walletAccountId, toWalletAccountId].filter(Boolean))] as string[]
+    if (accountIds.length > 0) {
+      const accountSnaps = await Promise.all(
+        accountIds.map((id) => db.ref(`users/${userId}/walletAccounts/${id}`).get())
+      )
+      for (let i = 0; i < accountSnaps.length; i += 1) {
+        if (!accountSnaps[i].exists())
+          return NextResponse.json({ success: false, error: 'Akun wallet tidak valid' }, { status: 400 })
+        const account = accountSnaps[i].val() as { type?: string }
+        const id = accountIds[i]
+        const expectedType = id === walletAccountId ? wallet : toWallet
+        if (!expectedType || account.type !== expectedType)
+          return NextResponse.json({ success: false, error: 'Akun wallet tidak sesuai tipe wallet' }, { status: 400 })
+      }
+    }
 
     // Wallet validation is skipped for credit card expenses —
     // they do not deduct from wallet balance.
     // ── BALANCE VALIDATION (lightweight) ────────────────────────────────────────
     // Use walletAccounts balance directly instead of recomputing from all transactions
-    const needsBalanceCheck = (type === 'expense' || type === 'transfer') && !isCreditCardExpense
     if (needsBalanceCheck) {
-      let currentBalance = 0
-      let hasBalanceSource = true
-
-      if (walletAccountId) {
-        const accSnap = await db.ref(`users/${userId}/walletAccounts/${walletAccountId}/balance`).get()
-        currentBalance = accSnap.exists() ? Number(accSnap.val() || 0) : 0
-      } else if (wallet) {
-        // Generic wallet: sum balances only when sub-accounts exist.
-        // Cash often has no walletAccount row; treating that as 0 blocks valid cash transactions.
-        const accountsSnap = await db.ref(`users/${userId}/walletAccounts`).get()
-        if (!accountsSnap.exists()) hasBalanceSource = false
-        else {
-          const matchingAccounts = Object.values(accountsSnap.val() as Record<string, { type?: string; balance?: number }>)
-            .filter((acc) => acc.type === wallet)
-          hasBalanceSource = matchingAccounts.length > 0
-          matchingAccounts.forEach((acc) => {
-            currentBalance += Number(acc.balance || 0)
-          })
-        }
-      }
-
-      if (hasBalanceSource && currentBalance < amt) {
+      const txSnap = await db.ref(`users/${userId}/transactions`).get()
+      const currentBalance = calculateWalletBalance(
+        txSnap.exists() ? Object.values(txSnap.val()) : [],
+        wallet,
+        walletAccountId,
+        openingBalance,
+      )
+      if (currentBalance < amt) {
         return NextResponse.json({
           success: false,
           error: `Saldo tidak cukup. Saldo tersedia: Rp ${currentBalance.toLocaleString('id-ID')}`,
@@ -245,7 +266,10 @@ export async function POST(request: Request) {
       console.warn('[budget notification persist]', err)
     })
 
-    return NextResponse.json({ success: true, data: tx }, { status: 201 })
+      return NextResponse.json({ success: true, data: tx }, { status: 201 })
+    } finally {
+      await releaseLock().catch(() => {})
+    }
   } catch (err) {
     console.error('[POST /api/transactions]', String(err))
     return NextResponse.json({ success: false, error: `Gagal menyimpan: ${String(err)}` }, { status: 500 })
@@ -268,30 +292,61 @@ export async function PUT(request: Request) {
       return NextResponse.json({ success: false, error: `Maksimal ${MAX_ITEMS} transaksi per request` }, { status: 400 })
 
     const db    = getAdminDatabase()
+    const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!releaseLock)
+      return NextResponse.json({ success: false, error: 'Import sedang diproses' }, { status: 409 })
+
+    try {
     const ref   = db.ref(`users/${userId}/transactions`)
     const batch: Record<string, Transaction> = {}
 
     const errors: string[] = []
     transactions.forEach((t: Partial<Transaction>, idx: number) => {
-      const id = t.id || `row_${idx}`
       if (t.userId && t.userId !== userId) {
         errors.push(`row ${idx}: userId tidak valid`)
         return
       }
-      if (t.amount === undefined || Number(t.amount) <= 0) {
-        errors.push(`row ${idx}: amount harus > 0`)
+      const amount = Number(t.amount)
+      const type = t.type
+      const date = t.date
+      const wallet = t.wallet
+      if (!Number.isFinite(amount) || amount <= 0) {
+        errors.push(`row ${idx}: amount harus > 0 dan finite`)
         return
       }
-      if (t.type && !['income', 'expense', 'transfer', 'credit_expense', 'loan_given', 'loan_repayment', 'loan_writeoff'].includes(t.type)) {
+      if (!type || !['income', 'expense', 'transfer', 'credit_expense', 'loan_given', 'loan_repayment', 'loan_writeoff'].includes(type)) {
         errors.push(`row ${idx}: type tidak valid`)
         return
       }
-      if (t.categoryId && typeof t.categoryId !== 'string') {
+      if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        errors.push(`row ${idx}: date tidak valid`)
+        return
+      }
+      if (wallet !== undefined && !['cash', 'bank', 'ewallet'].includes(wallet)) {
+        errors.push(`row ${idx}: wallet tidak valid`)
+        return
+      }
+      if (t.categoryId !== undefined && typeof t.categoryId !== 'string') {
         errors.push(`row ${idx}: categoryId harus string`)
         return
       }
       const key = ref.push().key!
-      batch[key] = { ...t, userId, createdAt: t.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() } as Transaction
+      batch[key] = {
+        id: key,
+        userId,
+        type,
+        amount,
+        date,
+        description: typeof t.description === 'string' ? t.description : '',
+        categoryId: typeof t.categoryId === 'string' ? t.categoryId : 'imported',
+        ...(typeof t.categoryName === 'string' && { categoryName: t.categoryName }),
+        ...(typeof t.categoryIcon === 'string' && { categoryIcon: t.categoryIcon }),
+        ...(wallet && { wallet }),
+        ...(typeof t.toWallet === 'string' && ['cash', 'bank', 'ewallet'].includes(t.toWallet) && { toWallet: t.toWallet }),
+        tags: Array.isArray(t.tags) ? t.tags.filter((tag): tag is string => typeof tag === 'string').slice(0, 8) : ['imported'],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      } as Transaction
     })
 
     if (errors.length > 0)
@@ -299,6 +354,9 @@ export async function PUT(request: Request) {
 
     await ref.update(batch)
     return NextResponse.json({ success: true, data: { imported: transactions.length } })
+    } finally {
+      await releaseLock().catch(() => {})
+    }
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
   }

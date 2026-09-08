@@ -17,13 +17,13 @@ async function getUserId(): Promise<string | null> {
   }
 }
 
-export async function DELETE(_request: Request, { params }: { params: { id: string } }) {
+export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
 
   try {
     const db = getAdminDatabase()
-    await db.ref(`users/${userId}/notifications/${params.id}`).remove()
+    await db.ref(`users/${userId}/notifications/${(await params).id}`).remove()
     return NextResponse.json({ success: true })
   } catch (err) {
     console.error('[DELETE /api/notifications/[id]]', err)

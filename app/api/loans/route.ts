@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { acquireFinancialLocks } from '@/lib/financial-lock'
+import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
 import type { Loan, Transaction, WalletAccount } from '@/types'
 
 async function getUserId(): Promise<string | null> {
@@ -72,14 +74,30 @@ export async function POST(request: Request) {
     if (!personName) return NextResponse.json({ success: false, error: 'Nama peminjam wajib diisi' }, { status: 400 })
     if (!Number.isFinite(principalAmount) || principalAmount <= 0) return NextResponse.json({ success: false, error: 'Nominal tidak valid' }, { status: 400 })
     if (!loanDate) return NextResponse.json({ success: false, error: 'Tanggal pinjam wajib diisi' }, { status: 400 })
+    if (!['cash', 'bank', 'ewallet'].includes(wallet)) return NextResponse.json({ success: false, error: 'Wallet tidak valid' }, { status: 400 })
 
     const db = getAdminDatabase()
+    const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!releaseLock) return NextResponse.json({ success: false, error: 'Transaksi sedang diproses' }, { status: 409 })
+
+    try {
+    const openingBalance = walletAccountId
+      ? await ensureOpeningBalance(db, userId, wallet, walletAccountId)
+      : 0
     const walletAccount = await getWalletAccount(db, userId, walletAccountId)
     if (walletAccountId && !walletAccount) return NextResponse.json({ success: false, error: 'Akun asal tidak ditemukan' }, { status: 400 })
-    if (walletAccount && Number(walletAccount.balance || 0) < principalAmount) {
+    if (walletAccount && walletAccount.type !== wallet) return NextResponse.json({ success: false, error: 'Tipe akun asal tidak sesuai' }, { status: 400 })
+    const txSnap = await db.ref(`users/${userId}/transactions`).get()
+    const currentBalance = calculateWalletBalance(
+      txSnap.exists() ? Object.values(txSnap.val()) : [],
+      wallet,
+      walletAccountId || undefined,
+      openingBalance,
+    )
+    if (currentBalance < principalAmount) {
       return NextResponse.json({
         success: false,
-        error: `Saldo tidak cukup. Saldo tersedia: Rp ${Number(walletAccount.balance || 0).toLocaleString('id-ID')}`,
+        error: `Saldo tidak cukup. Saldo tersedia: Rp ${currentBalance.toLocaleString('id-ID')}`,
       }, { status: 400 })
     }
 
@@ -129,13 +147,11 @@ export async function POST(request: Request) {
       [`users/${userId}/loans/${loanRef.key}`]: loan,
       [`users/${userId}/transactions/${txRef.key}`]: tx,
     }
-    if (walletAccountId && walletAccount) {
-      updates[`users/${userId}/walletAccounts/${walletAccountId}/balance`] = Number(walletAccount.balance || 0) - principalAmount
-      updates[`users/${userId}/walletAccounts/${walletAccountId}/updatedAt`] = now
-    }
-
     await db.ref().update(updates)
     return NextResponse.json({ success: true, data: loan }, { status: 201 })
+    } finally {
+      await releaseLock().catch(() => {})
+    }
   } catch (err) {
     console.error('[POST /api/loans]', err)
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })

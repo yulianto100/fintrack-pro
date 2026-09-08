@@ -12,13 +12,13 @@ async function getUserId(): Promise<string | null> {
   } catch { return null }
 }
 
-export async function PATCH(request: Request, { params }: { params: { id: string } }) {
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
   try {
     const body = await request.json()
     const db   = getAdminDatabase()
-    const catId = params.id
+    const catId = (await params).id
 
     // Update the category itself
     await db.ref(`users/${userId}/categories/${catId}`).update({ ...body, updatedAt: new Date().toISOString() })
@@ -47,12 +47,12 @@ export async function PATCH(request: Request, { params }: { params: { id: string
   }
 }
 
-export async function DELETE(request: Request, { params }: { params: { id: string } }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
   try {
     const db = getAdminDatabase()
-    await db.ref(`users/${userId}/categories/${params.id}`).remove()
+    await db.ref(`users/${userId}/categories/${(await params).id}`).remove()
     return NextResponse.json({ success: true })
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })

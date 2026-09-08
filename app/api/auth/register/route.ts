@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server'
 import bcrypt from 'bcryptjs'
+import { randomUUID } from 'node:crypto'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { ensureUserSetup } from '@/lib/auth'
+import { claimIdentity } from '@/lib/identity-claim'
 
 export async function POST(request: Request) {
   try {
@@ -41,18 +43,28 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'Username sudah digunakan' }, { status: 409 })
 
     // ── Buat user ──
-    const uid          = `u_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
+    const uid          = `u_${randomUUID()}`
     const passwordHash = await bcrypt.hash(password, 12)
 
-    // Simpan data user + update flat index atomically
-    await Promise.all([
-      db.ref(`users/${uid}/auth`).set({
-        uid, username: uname, email: norm, passwordHash, hasPassword: true,
-        createdAt: new Date().toISOString(),
-      }),
-      db.ref(`emailIndex/${emailKey}`).set(uid),
-      db.ref(`usernameIndex/${uname}`).set(uid),
-    ])
+    const identityClaim = await claimIdentity(db, uid, norm, uname)
+    if (!identityClaim)
+      return NextResponse.json({ success: false, error: 'Email atau username sudah digunakan' }, { status: 409 })
+
+    try {
+      // Simpan auth, legacy indexes, dan claim permanen dalam satu atomic root update.
+      await db.ref().update({
+        [`users/${uid}/auth`]: {
+          uid, username: uname, email: norm, passwordHash, hasPassword: true,
+          createdAt: new Date().toISOString(),
+        },
+        [`emailIndex/${emailKey}`]: uid,
+        [`usernameIndex/${uname}`]: uid,
+        ...identityClaim.activeUpdates(),
+      })
+    } catch (error) {
+      await identityClaim.release().catch(() => {})
+      throw error
+    }
 
     await ensureUserSetup(uid, { email: norm, name: uname, image: null })
 

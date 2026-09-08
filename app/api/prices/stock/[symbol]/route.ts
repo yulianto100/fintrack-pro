@@ -115,9 +115,9 @@ async function fetchStockPrice(symbol: string): Promise<StockPrice | null> {
 
 export async function GET(
   request: Request,
-  { params }: { params: { symbol: string } }
+  { params }: { params: Promise<{ symbol: string }> }
 ) {
-  const symbol = params.symbol.toUpperCase()
+  const symbol = (await params).symbol.toUpperCase()
   const cacheKey = `stock_${symbol}`
   
   // Check cache

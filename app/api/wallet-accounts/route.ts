@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
-import type { WalletAccount } from '@/types'
+import { calculateWalletBalance, inferOpeningBalance } from '@/lib/wallet-balance'
+import type { Transaction, WalletAccount } from '@/types'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -23,11 +24,22 @@ export async function GET(request: Request) {
 
   try {
     const db   = getAdminDatabase()
-    const snap = await db.ref(`users/${userId}/walletAccounts`).get()
+    const [snap, txSnap] = await Promise.all([
+      db.ref(`users/${userId}/walletAccounts`).get(),
+      db.ref(`users/${userId}/transactions`).get(),
+    ])
 
     if (!snap.exists()) return NextResponse.json({ success: true, data: [] })
 
-    let accounts: WalletAccount[] = Object.values(snap.val())
+    const transactions: Transaction[] = txSnap.exists() ? Object.values(txSnap.val()) : []
+    let accounts: WalletAccount[] = Object.values(snap.val() as Record<string, WalletAccount>).map((account) => {
+      const openingBalance = inferOpeningBalance(transactions, account.type, account.id, account)
+      return {
+        ...account,
+        openingBalance,
+        balance: calculateWalletBalance(transactions, account.type, account.id, openingBalance),
+      }
+    })
     if (type) accounts = accounts.filter((a) => a.type === type)
     accounts.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
 
@@ -56,12 +68,14 @@ export async function POST(request: Request) {
     const newRef = ref.push()
     const now    = new Date().toISOString()
 
+    const openingBalance = Number.isFinite(Number(balance)) ? Number(balance) : 0
     const account: WalletAccount = {
       id:        newRef.key!,
       userId,
       type,
       name:      name.trim(),
-      balance:   Number.isFinite(Number(balance)) ? Number(balance) : 0,
+      balance:   openingBalance,
+      openingBalance,
       createdAt: now,
       updatedAt: now,
     }

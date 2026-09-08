@@ -124,7 +124,7 @@ export const authOptions: NextAuthOptions = {
   session: { strategy: 'jwt', maxAge: 30 * 24 * 60 * 60 },
 
   callbacks: {
-    async jwt({ token, user, account, trigger, session }) {
+    async jwt({ token, user, account, trigger }) {
       if (user?.id) token.uid = user.id
       if (user?.image) token.picture = user.image
       if (account?.provider === 'google' && account.providerAccountId) {
@@ -147,15 +147,25 @@ export const authOptions: NextAuthOptions = {
           }
         }
       }
-      // Allow update() calls from the client to refresh token fields
+      // A client-triggered update may request a refresh, but DB remains authoritative.
       if (trigger === 'update') {
-        const update = session as { name?: string | null; image?: string | null; user?: { name?: string | null; image?: string | null } } | undefined
-        const nextName = update?.name ?? update?.user?.name
-        const nextImage = update?.image ?? update?.user?.image
-
-        token.profileCompleted = true
-        if (typeof nextName === 'string') token.name = nextName
-        if (typeof nextImage === 'string') token.picture = nextImage
+        const uid = (token.uid as string | undefined) || token.sub
+        if (!uid) {
+          token.profileCompleted = false
+        } else {
+          try {
+            const db = getAdminDatabase()
+            const profileSnap = await db.ref(`users/${uid}/profile`).get()
+            const profile = profileSnap.exists()
+              ? profileSnap.val() as { profileCompleted?: boolean; name?: string; image?: string }
+              : {}
+            token.profileCompleted = profile.profileCompleted === true
+            if (typeof profile.name === 'string') token.name = profile.name
+            if (typeof profile.image === 'string') token.picture = profile.image
+          } catch {
+            token.profileCompleted = false
+          }
+        }
       }
       return token
     },

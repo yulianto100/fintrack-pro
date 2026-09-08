@@ -16,6 +16,7 @@ export interface WalletAccount {
   type: WalletAccountType
   name: string
   balance: number
+  openingBalance?: number
   createdAt: string
   updatedAt: string
 }

@@ -2,8 +2,9 @@ import { NextResponse }    from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions }      from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
-import { isExpenseForWalletBalance } from '@/lib/transaction-rules'
-import type { CreditCard, Transaction } from '@/types'
+import { acquireFinancialLocks } from '@/lib/financial-lock'
+import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
+import type { CreditCard, Transaction, WalletType } from '@/types'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -14,43 +15,11 @@ async function getUserId(): Promise<string | null> {
   } catch { return null }
 }
 
-/** Compute current balance for a wallet type (cash/bank/ewallet) from transaction history */
-async function getWalletBalance(
-  db: ReturnType<typeof getAdminDatabase>,
-  userId: string,
-  walletType: string,
-  walletAccountId?: string
-): Promise<number> {
-  const snap = await db.ref(`users/${userId}/transactions`).get()
-  if (!snap.exists()) return 0
-  const txs: Transaction[] = Object.values(snap.val())
-  let balance = 0
-
-  txs.forEach((tx) => {
-    const matchAccount = walletAccountId
-      ? tx.walletAccountId === walletAccountId
-      : tx.wallet === walletType && !tx.walletAccountId
-
-    const matchToAccount = walletAccountId
-      ? tx.toWalletAccountId === walletAccountId
-      : tx.toWallet === walletType && !tx.toWalletAccountId
-
-    if (tx.type === 'income' && matchAccount) balance += tx.amount
-    if (isExpenseForWalletBalance(tx) && matchAccount) balance -= tx.amount
-    // credit_expense: does NOT reduce wallet — intentionally excluded
-    if (tx.type === 'transfer') {
-      if (matchAccount)   balance -= tx.amount
-      if (matchToAccount) balance += tx.amount
-    }
-  })
-
-  return balance
-}
 
 // ── POST /api/credit-cards/[id]/pay ──────────────────────────────────────────
 export async function POST(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const userId = await getUserId()
   if (!userId)
@@ -60,19 +29,42 @@ export async function POST(
     const body = await req.json()
     const { walletType, walletAccountId, amount, date, notes } = body
 
-    if (!walletType)               return NextResponse.json({ success: false, error: 'Pilih sumber dompet' }, { status: 400 })
-    if (!amount || Number(amount) <= 0)
+    if (!['cash', 'bank', 'ewallet'].includes(walletType))
+      return NextResponse.json({ success: false, error: 'Sumber dompet tidak valid' }, { status: 400 })
+    const amt = Number(amount)
+    if (!Number.isFinite(amt) || amt <= 0)
       return NextResponse.json({ success: false, error: 'Jumlah pembayaran tidak valid' }, { status: 400 })
+    if (date !== undefined && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)))
+      return NextResponse.json({ success: false, error: 'Tanggal tidak valid' }, { status: 400 })
 
     const db      = getAdminDatabase()
-    const cardRef = db.ref(`users/${userId}/creditCards/${params.id}`)
-    const cardSnap = await cardRef.get()
+    const releaseLock = await acquireFinancialLocks(
+      db,
+      userId,
+      ['ledger'],
+    )
+    if (!releaseLock)
+      return NextResponse.json({ success: false, error: 'Pembayaran sedang diproses' }, { status: 409 })
+
+    try {
+      const openingBalance = walletAccountId
+        ? await ensureOpeningBalance(db, userId, walletType as WalletType, walletAccountId)
+        : 0
+      const cardRef = db.ref(`users/${userId}/creditCards/${(await params).id}`)
+      const [cardSnap, txSnap, accountSnap] = await Promise.all([
+        cardRef.get(),
+        db.ref(`users/${userId}/transactions`).get(),
+        walletAccountId
+          ? db.ref(`users/${userId}/walletAccounts/${walletAccountId}`).get()
+          : Promise.resolve(null),
+      ])
 
     if (!cardSnap.exists())
       return NextResponse.json({ success: false, error: 'Kartu tidak ditemukan' }, { status: 404 })
 
-    const card: CreditCard = { ...cardSnap.val(), id: params.id }
-    const amt = Number(amount)
+    const card: CreditCard = { ...cardSnap.val(), id: (await params).id }
+    if (walletAccountId && (!accountSnap?.exists() || accountSnap.val()?.type !== walletType))
+      return NextResponse.json({ success: false, error: 'Akun sumber tidak valid' }, { status: 400 })
 
     // ── Validations ────────────────────────────────────────────────────────
     if (card.used <= 0)
@@ -85,7 +77,12 @@ export async function POST(
       }, { status: 400 })
 
     // Check wallet balance
-    const walletBalance = await getWalletBalance(db, userId, walletType, walletAccountId)
+    const walletBalance = calculateWalletBalance(
+      txSnap.exists() ? Object.values(txSnap.val()) : [],
+      walletType as WalletType,
+      walletAccountId,
+      openingBalance,
+    )
     if (walletBalance < amt)
       return NextResponse.json({
         success: false,
@@ -112,21 +109,24 @@ export async function POST(
       wallet:      walletType,
       ...(walletAccountId && { walletAccountId }),
       // Tag so expense stats & CC list can identify this
-      tags:        ['credit_card_payment', `cc_${params.id}`],
+      tags:        ['credit_card_payment', `cc_${(await params).id}`],
       paymentMethod: 'wallet',
-      creditCardId: params.id,
+      creditCardId: (await params).id,
       creditCardName: card.name,
       createdAt:   now,
       updatedAt:   now,
     } as Transaction
 
     await db.ref().update({
-      [`users/${userId}/creditCards/${params.id}/used`]: Math.max(0, card.used - amt),
-      [`users/${userId}/creditCards/${params.id}/updatedAt`]: now,
+      [`users/${userId}/creditCards/${(await params).id}/used`]: Math.max(0, card.used - amt),
+      [`users/${userId}/creditCards/${(await params).id}/updatedAt`]: now,
       [`users/${userId}/transactions/${newRef.key}`]: payTx,
     })
 
-    return NextResponse.json({ success: true, data: { transaction: payTx } }, { status: 201 })
+      return NextResponse.json({ success: true, data: { transaction: payTx } }, { status: 201 })
+    } finally {
+      await releaseLock().catch(() => {})
+    }
   } catch (err) {
     console.error('[POST /api/credit-cards/[id]/pay]', String(err))
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })

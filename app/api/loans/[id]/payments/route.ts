@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { Loan, LoanPayment, Transaction, WalletAccount } from '@/types'
 
 async function getUserId(): Promise<string | null> {
@@ -23,13 +24,13 @@ function getStatus(remainingAmount: number, dueDate?: string): Loan['status'] {
   return 'active'
 }
 
-export async function GET(_request: Request, { params }: { params: { id: string } }) {
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
 
   try {
     const db = getAdminDatabase()
-    const snap = await db.ref(`users/${userId}/loanPayments/${params.id}`).get()
+    const snap = await db.ref(`users/${userId}/loanPayments/${(await params).id}`).get()
     const payments: LoanPayment[] = snap.exists()
       ? Object.entries(snap.val() as Record<string, LoanPayment>)
         .map(([id, p]) => ({ ...p, id: p.id || id }))
@@ -41,7 +42,7 @@ export async function GET(_request: Request, { params }: { params: { id: string 
   }
 }
 
-export async function POST(request: Request, { params }: { params: { id: string } }) {
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
 
@@ -54,9 +55,14 @@ export async function POST(request: Request, { params }: { params: { id: string 
 
     if (!Number.isFinite(amount) || amount <= 0) return NextResponse.json({ success: false, error: 'Nominal pembayaran tidak valid' }, { status: 400 })
     if (!paymentDate) return NextResponse.json({ success: false, error: 'Tanggal pembayaran wajib diisi' }, { status: 400 })
+    if (!['cash', 'bank', 'ewallet'].includes(wallet)) return NextResponse.json({ success: false, error: 'Wallet tidak valid' }, { status: 400 })
 
     const db = getAdminDatabase()
-    const loanSnap = await db.ref(`users/${userId}/loans/${params.id}`).get()
+    const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!releaseLock) return NextResponse.json({ success: false, error: 'Transaksi sedang diproses' }, { status: 409 })
+
+    try {
+    const loanSnap = await db.ref(`users/${userId}/loans/${(await params).id}`).get()
     if (!loanSnap.exists()) return NextResponse.json({ success: false, error: 'Piutang tidak ditemukan' }, { status: 404 })
 
     const loan = loanSnap.val() as Loan
@@ -70,10 +76,11 @@ export async function POST(request: Request, { params }: { params: { id: string 
       const accSnap = await db.ref(`users/${userId}/walletAccounts/${walletAccountId}`).get()
       if (!accSnap.exists()) return NextResponse.json({ success: false, error: 'Akun tujuan tidak ditemukan' }, { status: 400 })
       walletAccount = accSnap.val() as WalletAccount
+      if (walletAccount.type !== wallet) return NextResponse.json({ success: false, error: 'Tipe akun tujuan tidak sesuai' }, { status: 400 })
     }
 
     const now = new Date().toISOString()
-    const paymentRef = db.ref(`users/${userId}/loanPayments/${params.id}`).push()
+    const paymentRef = db.ref(`users/${userId}/loanPayments/${(await params).id}`).push()
     const txRef = db.ref(`users/${userId}/transactions`).push()
     const paidAmount = Number(loan.paidAmount || 0) + amount
     const remainingAmount = Math.max(0, Number(loan.principalAmount || 0) - paidAmount)
@@ -81,7 +88,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
     const payment: LoanPayment = {
       id: paymentRef.key!,
       userId,
-      loanId: params.id,
+      loanId: (await params).id,
       amount,
       paymentDate,
       wallet,
@@ -104,7 +111,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
       date: paymentDate,
       wallet,
       ...(walletAccountId && { walletAccountId }),
-      loanId: params.id,
+      loanId: (await params).id,
       loanPersonName: loan.personName,
       tags: ['loan', 'piutang', 'repayment'],
       createdAt: now,
@@ -112,20 +119,18 @@ export async function POST(request: Request, { params }: { params: { id: string 
     }
 
     const updates: Record<string, unknown> = {
-      [`users/${userId}/loanPayments/${params.id}/${paymentRef.key}`]: payment,
+      [`users/${userId}/loanPayments/${(await params).id}/${paymentRef.key}`]: payment,
       [`users/${userId}/transactions/${txRef.key}`]: tx,
-      [`users/${userId}/loans/${params.id}/paidAmount`]: paidAmount,
-      [`users/${userId}/loans/${params.id}/remainingAmount`]: remainingAmount,
-      [`users/${userId}/loans/${params.id}/status`]: getStatus(remainingAmount, loan.dueDate),
-      [`users/${userId}/loans/${params.id}/updatedAt`]: now,
+      [`users/${userId}/loans/${(await params).id}/paidAmount`]: paidAmount,
+      [`users/${userId}/loans/${(await params).id}/remainingAmount`]: remainingAmount,
+      [`users/${userId}/loans/${(await params).id}/status`]: getStatus(remainingAmount, loan.dueDate),
+      [`users/${userId}/loans/${(await params).id}/updatedAt`]: now,
     }
-    if (walletAccountId && walletAccount) {
-      updates[`users/${userId}/walletAccounts/${walletAccountId}/balance`] = Number(walletAccount.balance || 0) + amount
-      updates[`users/${userId}/walletAccounts/${walletAccountId}/updatedAt`] = now
-    }
-
     await db.ref().update(updates)
     return NextResponse.json({ success: true, data: payment })
+    } finally {
+      await releaseLock().catch(() => {})
+    }
   } catch (err) {
     console.error('[POST /api/loans/id/payments]', err)
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })

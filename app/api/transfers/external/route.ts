@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
-import { isExpenseForWalletBalance } from '@/lib/transaction-rules'
-import type { Transaction } from '@/types'
+import { acquireFinancialLocks } from '@/lib/financial-lock'
+import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
+import type { Transaction, WalletType } from '@/types'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -29,6 +31,7 @@ export async function POST(request: Request) {
     const body = await request.json()
     const {
       amount,
+      requestId,
       fromWallet,
       fromWalletAccountId,
       toUserId,
@@ -43,129 +46,142 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'Jumlah tidak valid' }, { status: 400 })
     if (!fromWallet)
       return NextResponse.json({ success: false, error: 'Pilih wallet asal' }, { status: 400 })
-    if (!toUserId || !toUserName)
+    if (!toUserId || !toUserName || toUserId === senderId)
       return NextResponse.json({ success: false, error: 'User tujuan tidak valid' }, { status: 400 })
     if (!toWalletAccountId)
       return NextResponse.json({ success: false, error: 'Pilih akun tujuan penerima' }, { status: 400 })
+    if (typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId))
+      return NextResponse.json({ success: false, error: 'Request transfer tidak valid' }, { status: 400 })
+    if (date !== undefined && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)))
+      return NextResponse.json({ success: false, error: 'Tanggal tidak valid' }, { status: 400 })
 
-    const db  = getAdminDatabase()
+    const db = getAdminDatabase()
     const amt = Number(amount)
+    if (!Number.isFinite(amt) || amt <= 0)
+      return NextResponse.json({ success: false, error: 'Jumlah tidak valid' }, { status: 400 })
+    if (!['cash', 'bank', 'ewallet'].includes(fromWallet))
+      return NextResponse.json({ success: false, error: 'Wallet asal tidak valid' }, { status: 400 })
 
-    // ── 1. Atomic balance check & deduct using Firebase transaction ──────────
-    const senderBalanceRef = db.ref(`users/${senderId}/walletAccounts/${fromWalletAccountId || fromWallet}/balance`)
-    let transactionResult
-
-    // If using specific account, use its balance; if using generic wallet type, use its balance too
-    const balancePath = fromWalletAccountId
-      ? `users/${senderId}/walletAccounts/${fromWalletAccountId}/balance`
-      : `users/${senderId}/walletAccounts/${fromWallet}/balance`
-
-    // Create/ensure balance node exists before transaction
-    const currentSnap = await db.ref(balancePath).get()
-    const currentBalance = currentSnap.exists() ? Number(currentSnap.val() || 0) : 0
-
-    if (currentBalance < amt) {
-      return NextResponse.json({
-        success: false,
-        error: `Saldo tidak cukup. Saldo tersedia: Rp ${currentBalance.toLocaleString('id-ID')}`,
-        currentBalance,
-      }, { status: 400 })
-    }
-
-    // Atomic deduction via transaction
-    const txResult = await db.ref(balancePath).transaction(currentBal => {
-      const bal = currentBal || 0
-      if (bal < amt) return null // abort
-      return bal - amt
-    })
-
-    if (!txResult.committed) {
-      const snap = await db.ref(balancePath).get()
-      const bal = snap.exists() ? Number(snap.val() || 0) : 0
-      return NextResponse.json({
-        success: false,
-        error: `Saldo tidak cukup. Saldo tersedia: Rp ${bal.toLocaleString('id-ID')}`,
-        currentBalance: bal,
-      }, { status: 400 })
-    }
-
-    const newSenderBalance = txResult.snapshot.val() as number
-
-    // ── Validate recipient wallet account belongs to recipient ───────────────
-    const receiverAcctSnap = await db.ref(`users/${toUserId}/walletAccounts/${toWalletAccountId}`).get()
-    if (!receiverAcctSnap.exists()) {
-      return NextResponse.json({
-        success: false,
-        error: 'Akun tujuan penerima tidak valid',
-      }, { status: 400 })
-    }
-
-    // ── 2. Get sender username ───────────────────────────────────────────────
-    const senderAuthSnap = await db.ref(`users/${senderId}/auth`).get()
-    const senderUsername = senderAuthSnap.exists() ? (senderAuthSnap.val().username || senderId) : senderId
-
-    const now = new Date().toISOString()
-
-    // ── 3. Create sender expense transaction ─────────────────────────────────
-    const senderRef    = db.ref(`users/${senderId}/transactions`).push()
-    const senderTx: Transaction & { isExternalTransfer?: boolean; toUserId?: string; toUserName?: string } = {
-      id:          senderRef.key!,
-      userId:      senderId,
-      type:        'expense',
-      amount:      amt,
-      categoryId:  'transfer',
-      categoryName:'Transfer',
-      categoryIcon:'🔄',
-      description: description || `Transfer ke @${toUserName}`,
-      date:        date || now.split('T')[0],
-      wallet:      fromWallet,
-      ...(fromWalletAccountId && { walletAccountId: fromWalletAccountId }),
-      tags:        ['external-transfer'],
-      isExternalTransfer: true,
-      toUserId,
-      toUserName,
-      createdAt:   now,
-      updatedAt:   now,
-    }
-
-    // ── 4. Create receiver income transaction ────────────────────────────────
-    const receiverRef    = db.ref(`users/${toUserId}/transactions`).push()
-    const receiverTx: Transaction & { isExternalTransfer?: boolean; fromUserId?: string; fromUserName?: string } = {
-      id:          receiverRef.key!,
-      userId:      toUserId,
-      type:        'income',
-      amount:      amt,
-      categoryId:  'transfer',
-      categoryName:'Transfer',
-      categoryIcon:'🔄',
-      description: description || `Transfer dari @${senderUsername}`,
-      date:        date || now.split('T')[0],
-      wallet:      toWalletType || 'bank',
-      walletAccountId: toWalletAccountId,
-      tags:        ['external-transfer'],
-      isExternalTransfer: true,
-      fromUserId:  senderId,
-      fromUserName: senderUsername,
-      createdAt:   now,
-      updatedAt:   now,
-    }
-
-    // ── 5. Write both atomically ─────────────────────────────────────────────
-    await Promise.all([
-      senderRef.set(senderTx),
-      receiverRef.set(receiverTx),
+    const [receiverUserSnap, receiverAcctSnap, senderAcctSnap, senderAuthSnap] = await Promise.all([
+      db.ref(`users/${toUserId}`).get(),
+      db.ref(`users/${toUserId}/walletAccounts/${toWalletAccountId}`).get(),
+      fromWalletAccountId
+        ? db.ref(`users/${senderId}/walletAccounts/${fromWalletAccountId}`).get()
+        : Promise.resolve(null),
+      db.ref(`users/${senderId}/auth`).get(),
     ])
+    if (!receiverUserSnap.exists() || !receiverAcctSnap.exists())
+      return NextResponse.json({ success: false, error: 'Akun tujuan penerima tidak valid' }, { status: 400 })
 
-    // ── 6. Trigger wallet sync for both ──────────────────────────────────────
-    // Fire-and-forget sync for sender (receiver sync will happen on their next load)
-    fetch(`${process.env.NEXTAUTH_URL || ''}/api/wallet-accounts/sync`, {
-      method: 'POST',
-      headers: { cookie: request.headers.get('cookie') || '' },
-    }).catch(() => {})
+    const receiverAccount = receiverAcctSnap.val() as { type?: string; name?: string }
+    if (!receiverAccount.type || !['cash', 'bank', 'ewallet'].includes(receiverAccount.type))
+      return NextResponse.json({ success: false, error: 'Tipe akun tujuan tidak valid' }, { status: 400 })
+    if (receiverAccount.type !== (toWalletType || receiverAccount.type))
+      return NextResponse.json({ success: false, error: 'Tipe akun tujuan tidak valid' }, { status: 400 })
+    if (fromWalletAccountId) {
+      if (!senderAcctSnap?.exists())
+        return NextResponse.json({ success: false, error: 'Akun sumber tidak valid' }, { status: 400 })
+      const senderAccount = senderAcctSnap.val() as { type?: string }
+      if (senderAccount.type !== fromWallet)
+        return NextResponse.json({ success: false, error: 'Wallet sumber tidak sesuai akun' }, { status: 400 })
+    }
 
-    return NextResponse.json({ success: true, data: { senderTx, currentBalance, newBalance: currentBalance - amt } }, { status: 201 })
+    const receiverProfileSnap = await db.ref(`users/${toUserId}/profile`).get()
+    const receiverAuthSnap = await db.ref(`users/${toUserId}/auth`).get()
+    const receiverAuth = receiverAuthSnap.exists() ? receiverAuthSnap.val() as { username?: string } : {}
+    const receiverProfile = receiverProfileSnap.exists() ? receiverProfileSnap.val() as { name?: string } : {}
+    const receiverUsername = receiverAuth.username || receiverProfile.name || toUserId
+    const senderAuth = senderAuthSnap?.exists() ? senderAuthSnap.val() as { username?: string } : {}
+    const senderUsername = senderAuth.username || senderId
+
+    // Serialize transfers from the same source. Transaction records remain the source of truth;
+    // no balance is deducted before both transaction records can be written atomically.
+    const requestRef = db.ref(`users/${senderId}/financialRequests/external-transfer/${requestId}`)
+    const requestClaim = await requestRef.transaction((current) => {
+      if (current?.status === 'completed') return undefined
+      if (current?.status === 'processing' && Date.now() - Number(current.createdAt || 0) < 120_000) return undefined
+      return { status: 'processing', createdAt: Date.now() }
+    })
+    if (!requestClaim.committed) {
+      const existing = requestClaim.snapshot.val() as { status?: string; response?: unknown } | null
+      if (existing?.status === 'completed' && existing.response)
+        return NextResponse.json(existing.response, { status: 201 })
+      return NextResponse.json({ success: false, error: 'Transfer sedang diproses' }, { status: 409 })
+    }
+
+    const releases: Array<() => Promise<void>> = []
+    for (const userId of [senderId, toUserId].sort()) {
+      const release = await acquireFinancialLocks(db, userId, ['ledger'])
+      if (!release) {
+        await Promise.allSettled(releases.map((unlock) => unlock()))
+        await requestRef.remove().catch(() => {})
+        return NextResponse.json({ success: false, error: 'Transfer sedang diproses, coba lagi.' }, { status: 409 })
+      }
+      releases.push(release)
+    }
+
+    try {
+      const senderOpeningBalance = fromWalletAccountId
+        ? await ensureOpeningBalance(db, senderId, fromWallet as WalletType, fromWalletAccountId)
+        : 0
+      await ensureOpeningBalance(db, toUserId, receiverAccount.type as WalletType, toWalletAccountId)
+      const txSnap = await db.ref(`users/${senderId}/transactions`).get()
+      const transactions: Transaction[] = txSnap.exists() ? Object.values(txSnap.val()) : []
+      const currentBalance = calculateWalletBalance(
+        transactions,
+        fromWallet,
+        fromWalletAccountId,
+        senderOpeningBalance,
+      )
+      if (currentBalance < amt) {
+        await requestRef.remove().catch(() => {})
+        return NextResponse.json({
+          success: false,
+          error: `Saldo tidak cukup. Saldo tersedia: Rp ${currentBalance.toLocaleString('id-ID')}`,
+          currentBalance,
+        }, { status: 400 })
+      }
+
+      const now = new Date().toISOString()
+      const transferKey = `external_${createHash('sha256').update(`${senderId}\0${requestId}`).digest('hex').slice(0, 40)}`
+      const senderIdKey = `${transferKey}_out`
+      const receiverIdKey = `${transferKey}_in`
+      const senderTx: Transaction & { isExternalTransfer?: boolean; toUserId?: string; toUserName?: string } = {
+        id: senderIdKey, userId: senderId, type: 'expense', amount: amt,
+        categoryId: 'transfer', categoryName: 'Transfer', categoryIcon: '🔄',
+        description: description || `Transfer ke @${receiverUsername}`,
+        date: date || now.split('T')[0], wallet: fromWallet,
+        ...(fromWalletAccountId && { walletAccountId: fromWalletAccountId }),
+        tags: ['external-transfer'], isExternalTransfer: true, toUserId,
+        toUserName: receiverUsername, createdAt: now, updatedAt: now,
+      }
+      const receiverTx: Transaction & { isExternalTransfer?: boolean; fromUserId?: string; fromUserName?: string } = {
+        id: receiverIdKey, userId: toUserId, type: 'income', amount: amt,
+        categoryId: 'transfer', categoryName: 'Transfer', categoryIcon: '🔄',
+        description: description || `Transfer dari @${senderUsername}`,
+        date: date || now.split('T')[0], wallet: receiverAccount.type as WalletType,
+        walletAccountId: toWalletAccountId, tags: ['external-transfer'],
+        isExternalTransfer: true, fromUserId: senderId, fromUserName: senderUsername,
+        createdAt: now, updatedAt: now,
+      }
+      await db.ref().update({
+        [`users/${senderId}/transactions/${senderIdKey}`]: senderTx,
+        [`users/${toUserId}/transactions/${receiverIdKey}`]: receiverTx,
+        [`users/${senderId}/financialRequests/external-transfer/${requestId}`]: {
+          status: 'completed',
+          response: { success: true, data: { senderTx, currentBalance, newBalance: currentBalance - amt } },
+          completedAt: Date.now(),
+        },
+      })
+
+      return NextResponse.json({ success: true, data: { senderTx, currentBalance, newBalance: currentBalance - amt } }, { status: 201 })
+    } catch (error) {
+      throw error
+    } finally {
+      await Promise.allSettled(releases.reverse().map((unlock) => unlock()))
+    }
   } catch (err) {
     console.error('[POST /api/transfers/external]', err)
-    return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
+    return NextResponse.json({ success: false, error: 'Gagal memproses transfer' }, { status: 500 })
   }
 }

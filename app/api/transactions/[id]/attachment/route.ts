@@ -62,11 +62,11 @@ function createDatabaseAttachmentUrl(txId: string, version: number) {
   return `/api/transactions/${txId}/attachment?v=${version}`
 }
 
-export async function POST(request: Request, { params }: { params: { id: string } }) {
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
 
-  const txId = params.id
+  const txId = (await params).id
   if (!txId) return NextResponse.json({ success: false, error: 'Transaction id required' }, { status: 400 })
 
   try {
@@ -172,13 +172,13 @@ export async function POST(request: Request, { params }: { params: { id: string 
   }
 }
 
-export async function GET(_request: Request, { params }: { params: { id: string } }) {
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
 
   try {
     const db = getAdminDatabase()
-    const txSnap = await db.ref(`users/${userId}/transactions/${params.id}`).get()
+    const txSnap = await db.ref(`users/${userId}/transactions/${(await params).id}`).get()
     if (!txSnap.exists()) {
       return NextResponse.json({ success: false, error: 'Transaksi tidak ditemukan' }, { status: 404 })
     }
@@ -203,20 +203,20 @@ export async function GET(_request: Request, { params }: { params: { id: string 
   }
 }
 
-export async function DELETE(_request: Request, { params }: { params: { id: string } }) {
+export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
 
   try {
     const db = getAdminDatabase()
-    const txRef = db.ref(`users/${userId}/transactions/${params.id}`)
+    const txRef = db.ref(`users/${userId}/transactions/${(await params).id}`)
     const txSnap = await txRef.get()
     if (!txSnap.exists()) {
       return NextResponse.json({ success: false, error: 'Transaksi tidak ditemukan' }, { status: 404 })
     }
 
     const tx = txSnap.val() as StoredAttachmentFields
-    if (tx.attachmentPath && tx.attachmentPath.startsWith(`users/${userId}/transactions/${params.id}/`)) {
+    if (tx.attachmentPath && tx.attachmentPath.startsWith(`users/${userId}/transactions/${(await params).id}/`)) {
       try {
         const bucket = getAdminStorageBucket()
         await bucket.file(tx.attachmentPath).delete({ ignoreNotFound: true })

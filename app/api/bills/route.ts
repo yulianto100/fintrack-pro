@@ -33,6 +33,13 @@ function recurringField(value: unknown): BillRecurring {
   return value === 'monthly' || value === 'yearly' ? value : 'none'
 }
 
+function validDate(value: string | undefined): value is string {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const [year, month, day] = value.split('-').map(Number)
+  const date = new Date(year, month - 1, day)
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+}
+
 export async function GET() {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
@@ -63,7 +70,7 @@ export async function POST(request: Request) {
     const dueDate = stringField(body, 'dueDate')?.slice(0, 10)
     const amount = Number(body.amount)
 
-    if (!name || !Number.isFinite(amount) || amount <= 0 || !dueDate) {
+    if (!name || !Number.isFinite(amount) || amount <= 0 || !validDate(dueDate)) {
       return NextResponse.json({ success: false, error: 'Field nama/jumlah/jatuh tempo wajib' }, { status: 400 })
     }
 

@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { claimIdentity } from '@/lib/identity-claim'
+import { randomUUID } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 
 export async function POST(request: Request) {
@@ -10,6 +12,9 @@ export async function POST(request: Request) {
     const userId  = session?.user?.id
     if (!userId || userId === 'undefined') {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+    }
+    if (session.user.provider !== 'google') {
+      return NextResponse.json({ success: false, error: 'Profil hanya dapat dilengkapi dari sesi Google' }, { status: 403 })
     }
 
     const { username, password } = await request.json()
@@ -25,37 +30,84 @@ export async function POST(request: Request) {
     const db    = getAdminDatabase()
     const uname = username.trim()
 
-    // Check username not taken (skip if it's the same user's current username)
-    const existingSnap = await db.ref(`usernameIndex/${uname}`).get()
-    if (existingSnap.exists() && existingSnap.val() !== userId) {
-      return NextResponse.json({ success: false, error: 'Username sudah digunakan' }, { status: 409 })
-    }
-
     const passwordHash = await bcrypt.hash(password, 12)
     const email        = session.user?.email || ''
+    if (!email)
+      return NextResponse.json({ success: false, error: 'Email sesi tidak valid' }, { status: 400 })
     const emailKey     = email.toLowerCase().replace(/\./g, '_dot_').replace(/@/g, '_at_')
 
-    // Save auth record
-    await db.ref(`users/${userId}/auth`).set({
-      uid: userId,
-      username: uname,
-      email: email.toLowerCase(),
-      passwordHash,
-      provider: 'google+credentials',
-      updatedAt: new Date().toISOString(),
+    const completionToken = randomUUID()
+    const userRef = db.ref(`users/${userId}`)
+    const completionClaim = await userRef.transaction((current) => {
+      if (!current || current.profile?.profileCompleted === true || current.auth?.passwordHash) return undefined
+      const now = Date.now()
+      if (current.profileCompletionClaim?.expiresAt > now) return undefined
+      return {
+        ...current,
+        profileCompletionClaim: { token: completionToken, expiresAt: now + 300_000 },
+      }
     })
+    if (!completionClaim.committed)
+      return NextResponse.json({ success: false, error: 'Profil sudah dilengkapi atau sedang diproses' }, { status: 409 })
 
-    // Update indexes
-    await Promise.all([
-      db.ref(`usernameIndex/${uname}`).set(userId),
-      db.ref(`emailIndex/${emailKey}`).set(userId),
-      db.ref(`users/${userId}/profile`).update({
-        name:              uname,
-        hasCredentials:    true,
-        profileCompleted:  true,
-        updatedAt:         new Date().toISOString(),
-      }),
+    const releaseCompletionClaim = async () => {
+      await userRef.transaction((current) => {
+        if (current?.profileCompletionClaim?.token !== completionToken) return current
+        const next = { ...current }
+        delete next.profileCompletionClaim
+        return next
+      })
+    }
+
+    const [existingUsername, existingEmail] = await Promise.all([
+      db.ref(`usernameIndex/${uname}`).get(),
+      db.ref(`emailIndex/${emailKey}`).get(),
     ])
+    if (existingUsername.exists() && existingUsername.val() !== userId) {
+      await releaseCompletionClaim().catch(() => {})
+      return NextResponse.json({ success: false, error: 'Username sudah digunakan' }, { status: 409 })
+    }
+    if (existingEmail.exists() && existingEmail.val() !== userId) {
+      await releaseCompletionClaim().catch(() => {})
+      return NextResponse.json({ success: false, error: 'Email sudah digunakan akun lain' }, { status: 409 })
+    }
+
+    let identityClaim
+    try {
+      identityClaim = await claimIdentity(db, userId, email.toLowerCase(), uname)
+    } catch (error) {
+      await releaseCompletionClaim().catch(() => {})
+      throw error
+    }
+    if (!identityClaim) {
+      await releaseCompletionClaim().catch(() => {})
+      return NextResponse.json({ success: false, error: 'Email atau username sudah digunakan' }, { status: 409 })
+    }
+
+    try {
+      const now = new Date().toISOString()
+      await db.ref().update({
+        [`users/${userId}/auth`]: {
+          uid: userId,
+          username: uname,
+          email: email.toLowerCase(),
+          passwordHash,
+          provider: 'google+credentials',
+          updatedAt: now,
+        },
+        [`usernameIndex/${uname}`]: userId,
+        [`emailIndex/${emailKey}`]: userId,
+        [`users/${userId}/profile/name`]: uname,
+        [`users/${userId}/profile/hasCredentials`]: true,
+        [`users/${userId}/profile/profileCompleted`]: true,
+        [`users/${userId}/profile/updatedAt`]: now,
+        [`users/${userId}/profileCompletionClaim`]: null,
+        ...identityClaim.activeUpdates(),
+      })
+    } catch (error) {
+      await Promise.allSettled([identityClaim.release(), releaseCompletionClaim()])
+      throw error
+    }
 
     return NextResponse.json({ success: true })
   } catch (err) {

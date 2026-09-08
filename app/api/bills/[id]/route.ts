@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { BillRecurring } from '@/types'
 
 export const runtime = 'nodejs'
@@ -29,7 +30,7 @@ function normalizedRecurring(value: unknown): BillRecurring | undefined {
   return undefined
 }
 
-export async function PATCH(request: Request, { params }: { params: { id: string } }) {
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
 
@@ -51,22 +52,34 @@ export async function PATCH(request: Request, { params }: { params: { id: string
     if (recurring) updates.recurring = recurring
 
     const db = getAdminDatabase()
-    await db.ref(`users/${userId}/bills/${params.id}`).update(updates)
-    return NextResponse.json({ success: true })
+    const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!releaseLock) return NextResponse.json({ success: false, error: 'Tagihan sedang diproses' }, { status: 409 })
+    try {
+      await db.ref(`users/${userId}/bills/${(await params).id}`).update(updates)
+      return NextResponse.json({ success: true })
+    } finally {
+      await releaseLock().catch(() => {})
+    }
   } catch (err) {
     console.error('[PATCH /api/bills/[id]]', err)
     return NextResponse.json({ success: false, error: 'Server error' }, { status: 500 })
   }
 }
 
-export async function DELETE(_request: Request, { params }: { params: { id: string } }) {
+export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
 
   try {
     const db = getAdminDatabase()
-    await db.ref(`users/${userId}/bills/${params.id}`).remove()
-    return NextResponse.json({ success: true })
+    const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!releaseLock) return NextResponse.json({ success: false, error: 'Tagihan sedang diproses' }, { status: 409 })
+    try {
+      await db.ref(`users/${userId}/bills/${(await params).id}`).remove()
+      return NextResponse.json({ success: true })
+    } finally {
+      await releaseLock().catch(() => {})
+    }
   } catch (err) {
     console.error('[DELETE /api/bills/[id]]', err)
     return NextResponse.json({ success: false, error: 'Server error' }, { status: 500 })

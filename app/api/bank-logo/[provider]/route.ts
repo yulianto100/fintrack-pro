@@ -3,8 +3,8 @@ import { getBankLogo } from '@/lib/bank-logos'
 
 export const runtime = 'nodejs'
 
-export async function GET(_req: Request, { params }: { params: { provider: string } }) {
-  const entry = getBankLogo(params.provider)
+export async function GET(_req: Request, { params }: { params: Promise<{ provider: string }> }) {
+  const entry = getBankLogo((await params).provider)
   if (!entry) return new NextResponse('Not found', { status: 404 })
 
   for (const url of [entry.logoUrl, entry.fallbackUrl]) {

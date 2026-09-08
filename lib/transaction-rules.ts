@@ -1,4 +1,4 @@
-import type { Transaction } from '@/types'
+import type { Transaction } from '../types'
 
 type TransactionLike = Pick<Transaction, 'type'> &
   Partial<Pick<Transaction, 'paymentMethod' | 'tags' | 'categoryId'>>

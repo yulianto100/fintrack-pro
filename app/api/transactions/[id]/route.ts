@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase, getAdminStorageBucket } from '@/lib/firebase-admin'
+import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { Transaction } from '@/types'
 
 async function getUserId(): Promise<string | null> {
@@ -24,19 +25,27 @@ async function deleteTransactionAttachment(userId: string, transactionId: string
   }
 }
 
-export async function PATCH(request: Request, { params }: { params: { id: string } }) {
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
 
   try {
     const body = await request.json()
     const db   = getAdminDatabase()
-    const ref  = db.ref(`users/${userId}/transactions/${params.id}`)
+    const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!releaseLock)
+      return NextResponse.json({ success: false, error: 'Transaksi sedang diproses' }, { status: 409 })
+
+    try {
+    const ref  = db.ref(`users/${userId}/transactions/${(await params).id}`)
 
     const snap = await ref.get()
     if (!snap.exists()) return NextResponse.json({ success: false, error: 'Transaksi tidak ditemukan' }, { status: 404 })
 
     const original: Transaction = snap.val()
+    if (original.isExternalTransfer) {
+      return NextResponse.json({ success: false, error: 'Transfer antar-user tidak dapat diubah' }, { status: 409 })
+    }
 
     // ── Resolve effective type ────────────────────────────────────────────────
     // If original was credit_expense OR client sends expense+credit_card,
@@ -72,7 +81,7 @@ export async function PATCH(request: Request, { params }: { params: { id: string
     // ── Update credit card used amount if amount changed ──────────────────────
     // Only for credit_expense edits where amount actually changed.
     const dbUpdates: Record<string, unknown> = {
-      [`users/${userId}/transactions/${params.id}`]: { ...original, ...updatePayload },
+      [`users/${userId}/transactions/${(await params).id}`]: { ...original, ...updatePayload },
     }
 
     if (isCreditCardEdit) {
@@ -169,32 +178,43 @@ export async function PATCH(request: Request, { params }: { params: { id: string
 
     const updated = await ref.get()
     return NextResponse.json({ success: true, data: updated.val() })
+    } finally {
+      await releaseLock().catch(() => {})
+    }
   } catch (err) {
     console.error('[PATCH /api/transactions/id]', err)
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
   }
 }
 
-export async function DELETE(request: Request, { params }: { params: { id: string } }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
 
   try {
     const db  = getAdminDatabase()
-    const ref = db.ref(`users/${userId}/transactions/${params.id}`)
+    const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!releaseLock)
+      return NextResponse.json({ success: false, error: 'Transaksi sedang diproses' }, { status: 409 })
+
+    try {
+    const ref = db.ref(`users/${userId}/transactions/${(await params).id}`)
 
     // If deleting a credit_expense, also reduce the card's used amount
     const snap = await ref.get()
     if (snap.exists()) {
       const tx: Transaction = snap.val()
-      await deleteTransactionAttachment(userId, params.id, tx)
+      if (tx.isExternalTransfer) {
+        return NextResponse.json({ success: false, error: 'Transfer antar-user tidak dapat dihapus' }, { status: 409 })
+      }
+      await deleteTransactionAttachment(userId, (await params).id, tx)
       if (tx.type === 'credit_expense' && tx.creditCardId) {
         const ccSnap = await db.ref(`users/${userId}/creditCards/${tx.creditCardId}`).get()
         if (ccSnap.exists()) {
           const cc    = ccSnap.val()
           const newUsed = Math.max(0, Number(cc.used || 0) - tx.amount)
           await db.ref().update({
-            [`users/${userId}/transactions/${params.id}`]: null,
+            [`users/${userId}/transactions/${(await params).id}`]: null,
             [`users/${userId}/creditCards/${tx.creditCardId}/used`]: newUsed,
             [`users/${userId}/creditCards/${tx.creditCardId}/updatedAt`]: new Date().toISOString(),
           })
@@ -205,6 +225,9 @@ export async function DELETE(request: Request, { params }: { params: { id: strin
 
     await ref.remove()
     return NextResponse.json({ success: true })
+    } finally {
+      await releaseLock().catch(() => {})
+    }
   } catch (err) {
     console.error('[DELETE /api/transactions/id]', err)
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })

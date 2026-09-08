@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase, getAdminStorageBucket } from '@/lib/firebase-admin'
+import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { Transaction } from '@/types'
 
 export const runtime = 'nodejs'
@@ -32,6 +33,11 @@ export async function DELETE(request: Request) {
     if (ids.length === 0) return NextResponse.json({ success: false, error: 'Pilih transaksi dulu' }, { status: 400 })
 
     const db = getAdminDatabase()
+    const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!releaseLock)
+      return NextResponse.json({ success: false, error: 'Transaksi sedang diproses' }, { status: 409 })
+
+    try {
     let deleted = 0
     const failed: string[] = []
     let bucket: ReturnType<typeof getAdminStorageBucket> | null = null
@@ -49,6 +55,10 @@ export async function DELETE(request: Request) {
         if (!snap.exists()) continue
 
         const tx = snap.val() as Transaction
+        if (tx.isExternalTransfer) {
+          failed.push(id)
+          continue
+        }
         if (bucket && tx.attachmentPath?.startsWith(`users/${userId}/transactions/${id}/`)) {
           try {
             await bucket.file(tx.attachmentPath).delete({ ignoreNotFound: true })
@@ -80,6 +90,9 @@ export async function DELETE(request: Request) {
     }
 
     return NextResponse.json({ success: true, data: { deleted, failed } })
+    } finally {
+      await releaseLock().catch(() => {})
+    }
   } catch (err) {
     console.error('[DELETE /api/transactions/bulk]', err)
     return NextResponse.json({ success: false, error: 'Gagal menghapus transaksi' }, { status: 500 })
@@ -116,6 +129,12 @@ export async function PATCH(request: Request) {
         const ref = db.ref(`users/${userId}/transactions/${id}`)
         const snap = await ref.get()
         if (!snap.exists()) {
+          failed.push(id)
+          continue
+        }
+
+        const tx = snap.val() as Transaction
+        if (tx.isExternalTransfer) {
           failed.push(id)
           continue
         }

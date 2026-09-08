@@ -6,14 +6,18 @@ import type { Bill } from '@/types'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-function parseDateKey(date: string): Date {
+function parseDateKey(date: string): Date | null {
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null
   const [year, month, day] = date.split('-').map(Number)
-  return new Date(year, (month || 1) - 1, day || 1)
+  const parsed = new Date(year, month - 1, day)
+  if (parsed.getFullYear() !== year || parsed.getMonth() !== month - 1 || parsed.getDate() !== day) return null
+  return parsed
 }
 
 export async function GET(request: Request) {
   const auth = request.headers.get('authorization')
-  if (auth !== `Bearer ${process.env.CRON_SECRET}`) {
+  const cronSecret = process.env.CRON_SECRET
+  if (!cronSecret || auth !== `Bearer ${cronSecret}`) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
@@ -33,6 +37,7 @@ export async function GET(request: Request) {
         if (bill.isPaid) continue
 
         const due = parseDateKey(bill.dueDate)
+        if (!due) continue
         due.setHours(0, 0, 0, 0)
         const days = Math.floor((due.getTime() - today.getTime()) / 86400000)
         if (days > 3) continue
@@ -43,7 +48,9 @@ export async function GET(request: Request) {
             ? `Tagihan ${bill.name} jatuh tempo hari ini`
             : `Tagihan ${bill.name} ${days} hari lagi`
 
-        await persistNotificationOnce(userId, `bill_${bill.id}_${days < 0 ? 'overdue' : `d${days`}`, {
+        const billId = bill.id
+        if (!billId) continue
+        await persistNotificationOnce(userId, `bill_${billId}_${days < 0 ? 'overdue' : `d${days}`}`, {
           type: 'bill_due',
           title,
           message: `Rp ${bill.amount.toLocaleString('id-ID')}`,

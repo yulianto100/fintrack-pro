@@ -1,15 +1,10 @@
 import { NextResponse } from 'next/server'
 import { getAdminDatabase } from '@/lib/firebase-admin'
-import { persistNotification } from '@/lib/notifications-store'
-import type { RecurringTransaction, RecurringFrequency } from '@/types'
-
-function nextRunDate(frequency: RecurringFrequency, from: Date = new Date()): string {
-  const d = new Date(from)
-  if (frequency === 'daily') d.setDate(d.getDate() + 1)
-  else if (frequency === 'weekly') d.setDate(d.getDate() + 7)
-  else d.setMonth(d.getMonth() + 1)
-  return d.toISOString().split('T')[0]
-}
+import { persistNotificationOnce } from '@/lib/notifications-store'
+import { advanceDateKey } from '@/lib/date-key'
+import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
+import { isExpenseForWalletBalance } from '@/lib/transaction-rules'
+import type { RecurringTransaction, RecurringFrequency, Transaction } from '@/types'
 
 // Cron endpoint — called by Vercel cron or external scheduler
 // Processes all due recurring transactions and inserts them
@@ -17,7 +12,7 @@ export async function GET(req: Request) {
   // Simple auth: check cron secret
   const authHeader = req.headers.get('authorization')
   const cronSecret = process.env.CRON_SECRET
-  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
+  if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
@@ -39,35 +34,59 @@ export async function GET(req: Request) {
         if (!item.isActive) continue
         if (item.nextRunDate > today) continue
 
-        // Insert the transaction
-        const txRef = db.ref(`users/${userId}/transactions`).push()
+        const runDate = item.nextRunDate
+        const runKey = `recur_${recurId}_${item.nextRunDate}`
         const now = new Date().toISOString()
-        await txRef.set({
+        const nextDate = advanceDateKey(runDate, item.frequency as RecurringFrequency)
+        const openingBalance = item.walletAccountId
+          ? await ensureOpeningBalance(db, userId, item.wallet, item.walletAccountId)
+          : 0
+        const tx = {
+          id: runKey,
           userId, type: item.type, amount: item.amount,
           categoryId: item.categoryId, categoryName: item.categoryName,
           categoryIcon: item.categoryIcon, description: `[Auto] ${item.description}`,
           date: today, wallet: item.wallet,
-          walletAccountId: item.walletAccountId || null,
+          ...(item.walletAccountId && { walletAccountId: item.walletAccountId }),
           tags: ['recurring'], createdAt: now, updatedAt: now,
+        }
+
+        const userRef = db.ref(`users/${userId}`)
+        const execution = await userRef.transaction((current) => {
+          const schedule = current?.recurringTransactions?.[recurId]
+          if (!schedule || !schedule.isActive || schedule.nextRunDate !== runDate) return undefined
+          if (current.transactions?.[runKey]) return undefined
+          const financialLocks = Object.values(current.locks?.financial || {}) as Array<{ expiresAt?: number }>
+          if (financialLocks.some((lock) => Number(lock.expiresAt || 0) > Date.now())) return undefined
+          const transactions = Object.values(current.transactions || {}) as Transaction[]
+          if (isExpenseForWalletBalance(tx) && calculateWalletBalance(
+            transactions,
+            item.wallet,
+            item.walletAccountId,
+            openingBalance,
+          ) < Number(item.amount || 0)) return undefined
+          return {
+            ...current,
+            transactions: { ...(current.transactions || {}), [runKey]: tx },
+            recurringTransactions: {
+              ...(current.recurringTransactions || {}),
+              [recurId]: { ...schedule, nextRunDate: nextDate, updatedAt: now },
+            },
+          }
         })
+        if (!execution.committed) continue
 
         try {
-          await persistNotification(userId, {
+          await persistNotificationOnce(userId, `recurring_${recurId}_${item.nextRunDate}`, {
             type: 'recurring_run',
             title: 'Transaksi berulang dijalankan',
-            message: `${item.description} • Rp ${item.amount.toLocaleString('id-ID')}`,
+            message: `${item.description} • Rp ${Number(item.amount).toLocaleString('id-ID')}`,
             icon: '🔁',
-            link: `/transactions?focus=${txRef.key}`,
+            link: `/transactions?focus=${runKey}`,
           })
         } catch (err) {
           console.warn('[recurring notification persist]', err)
         }
-
-        // Update nextRunDate
-        await db.ref(`users/${userId}/recurringTransactions/${recurId}`).update({
-          nextRunDate: nextRunDate(item.frequency, new Date(today)),
-          updatedAt: now,
-        })
 
         processed++
       }

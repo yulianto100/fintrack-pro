@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { smartCategorize } from '@/lib/csv-parser'
+import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { Transaction, ImportLog } from '@/types'
 
 async function getUserId(): Promise<string | null> {
@@ -33,8 +34,14 @@ export async function POST(request: Request) {
 
     if (!Array.isArray(rows) || rows.length === 0)
       return NextResponse.json({ success: false, error: 'rows array required' }, { status: 400 })
+    if (rows.length > 1000)
+      return NextResponse.json({ success: false, error: 'Maksimal 1000 baris' }, { status: 400 })
 
     const db      = getAdminDatabase()
+    const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!releaseLock) return NextResponse.json({ success: false, error: 'Import sedang diproses' }, { status: 409 })
+
+    try {
     const txRef   = db.ref(`users/${userId}/transactions`)
     const catSnap = await db.ref(`users/${userId}/categories`).get()
 
@@ -52,7 +59,8 @@ export async function POST(request: Request) {
     let skipped   = 0
 
     for (const row of rows) {
-      if (!row.date || !row.amount) { skipped++; continue }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(row.date || '') || !Number.isFinite(Number(row.amount)) || Number(row.amount) === 0) { skipped++; continue }
+      if (row.wallet && !['cash', 'bank', 'ewallet'].includes(row.wallet)) { skipped++; continue }
 
       const smart = row.type
         ? { category: row.category || 'Lainnya', type: row.type, confidence: 'high' as const }
@@ -81,9 +89,6 @@ export async function POST(request: Request) {
       imported++
     }
 
-    if (Object.keys(batch).length > 0) await txRef.update(batch)
-
-    // Save import log
     const logRef = db.ref(`users/${userId}/importLogs`).push()
     const log: ImportLog = {
       id: logRef.key!, userId,
@@ -91,9 +96,15 @@ export async function POST(request: Request) {
       totalRows: rows.length, imported, skipped,
       createdAt: now,
     }
-    await logRef.set(log)
+    await db.ref().update({
+      ...Object.fromEntries(Object.entries(batch).map(([id, tx]) => [`users/${userId}/transactions/${id}`, tx])),
+      [`users/${userId}/importLogs/${logRef.key}`]: log,
+    })
 
     return NextResponse.json({ success: true, data: { imported, skipped, logId: log.id } })
+    } finally {
+      await releaseLock().catch(() => {})
+    }
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
   }
