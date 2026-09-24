@@ -67,13 +67,16 @@ export async function DELETE(request: Request) {
           }
         }
 
-        if (tx.type === 'credit_expense' && tx.creditCardId) {
+        const isCCPayment = (tx.tags || []).includes('credit_card_payment') || tx.categoryId === 'credit_card_payment'
+        if (tx.creditCardId && (tx.type === 'credit_expense' || isCCPayment)) {
           const ccSnap = await db.ref(`users/${userId}/creditCards/${tx.creditCardId}`).get()
           if (ccSnap.exists()) {
             const cc = ccSnap.val() as { used?: number }
+            // Deleting an expense refunds the card; deleting a payment restores the debt.
+            const delta = tx.type === 'credit_expense' ? -Number(tx.amount || 0) : Number(tx.amount || 0)
             await db.ref().update({
               [`users/${userId}/transactions/${id}`]: null,
-              [`users/${userId}/creditCards/${tx.creditCardId}/used`]: Math.max(0, Number(cc.used || 0) - tx.amount),
+              [`users/${userId}/creditCards/${tx.creditCardId}/used`]: Math.max(0, Number(cc.used || 0) + delta),
               [`users/${userId}/creditCards/${tx.creditCardId}/updatedAt`]: new Date().toISOString(),
             })
             deleted++

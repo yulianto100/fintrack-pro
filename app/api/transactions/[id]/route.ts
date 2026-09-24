@@ -50,8 +50,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     // ── Resolve effective type ────────────────────────────────────────────────
     // If original was credit_expense OR client sends expense+credit_card,
     // preserve the credit_expense type so it stays excluded from wallet balance.
+    // A credit expense stays a card charge unless the client explicitly moves it
+    // back to a wallet payment (body.paymentMethod === 'wallet').
+    const bodyIsWallet = body.paymentMethod === 'wallet'
     const isCreditCardEdit =
-      original.type === 'credit_expense' ||
+      (original.type === 'credit_expense' && !bodyIsWallet) ||
       (body.type === 'expense' && body.paymentMethod === 'credit_card')
 
     const resolvedType = isCreditCardEdit ? 'credit_expense' : (body.type || original.type)
@@ -151,11 +154,12 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       const oldAmount       = original.amount
 
       if (oldCreditCardId && oldCreditCardId !== newCreditCardId) {
-        // Card changed: refund old, charge new
+        // Payment moved to another card: reversing the old payment RESTORES the old
+        // card's debt (used += oldAmount); the new card's debt is settled (used -= newAmount).
         const oldCcSnap = await db.ref(`users/${userId}/creditCards/${oldCreditCardId}`).get()
         if (oldCcSnap.exists()) {
           const oldCc = oldCcSnap.val()
-          dbUpdates[`users/${userId}/creditCards/${oldCreditCardId}/used`]      = Math.max(0, Number(oldCc.used || 0) - oldAmount)
+          dbUpdates[`users/${userId}/creditCards/${oldCreditCardId}/used`]      = Math.max(0, Number(oldCc.used || 0) + oldAmount)
           dbUpdates[`users/${userId}/creditCards/${oldCreditCardId}/updatedAt`] = new Date().toISOString()
         }
         const newCcSnap = await db.ref(`users/${userId}/creditCards/${newCreditCardId}`).get()
@@ -173,6 +177,27 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
           const newUsed = Math.max(0, Number(cc.used || 0) + (oldAmount - newAmount))
           dbUpdates[`users/${userId}/creditCards/${oldCreditCardId}/used`]      = newUsed
           dbUpdates[`users/${userId}/creditCards/${oldCreditCardId}/updatedAt`] = new Date().toISOString()
+        }
+      }
+    }
+
+    // ── Credit expense moved back to a wallet payment ─────────────────────────
+    // The card charge must be reversed and the card linkage cleared, otherwise
+    // the card keeps a debt for an expense that is no longer on the card.
+    if (original.type === 'credit_expense' && bodyIsWallet) {
+      updatePayload.type          = 'expense'
+      updatePayload.paymentMethod = 'wallet'
+      updatePayload.creditCardId   = null
+      updatePayload.creditCardName = null
+      dbUpdates[`users/${userId}/transactions/${(await params).id}`] = { ...original, ...updatePayload }
+
+      const cardId = original.creditCardId
+      if (cardId) {
+        const ccSnap = await db.ref(`users/${userId}/creditCards/${cardId}`).get()
+        if (ccSnap.exists()) {
+          const cc = ccSnap.val()
+          dbUpdates[`users/${userId}/creditCards/${cardId}/used`]      = Math.max(0, Number(cc.used || 0) - Number(original.amount || 0))
+          dbUpdates[`users/${userId}/creditCards/${cardId}/updatedAt`] = new Date().toISOString()
         }
       }
     }
@@ -212,11 +237,15 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
         return NextResponse.json({ success: false, error: 'Transfer antar-user tidak dapat dihapus' }, { status: 409 })
       }
       await deleteTransactionAttachment(userId, (await params).id, tx)
-      if (tx.type === 'credit_expense' && tx.creditCardId) {
+      const isCCPayment = (tx.tags || []).includes('credit_card_payment') || tx.categoryId === 'credit_card_payment'
+      if (tx.creditCardId && (tx.type === 'credit_expense' || isCCPayment)) {
         const ccSnap = await db.ref(`users/${userId}/creditCards/${tx.creditCardId}`).get()
         if (ccSnap.exists()) {
           const cc    = ccSnap.val()
-          const newUsed = Math.max(0, Number(cc.used || 0) - tx.amount)
+          // Deleting an expense refunds the card; deleting a payment restores the debt.
+          const newUsed = tx.type === 'credit_expense'
+            ? Math.max(0, Number(cc.used || 0) - Number(tx.amount || 0))
+            : Math.max(0, Number(cc.used || 0) + Number(tx.amount || 0))
           await db.ref().update({
             [`users/${userId}/transactions/${(await params).id}`]: null,
             [`users/${userId}/creditCards/${tx.creditCardId}/used`]: newUsed,
