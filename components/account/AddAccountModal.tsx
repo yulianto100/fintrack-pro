@@ -177,6 +177,7 @@ function WalletForm({ type, onDone }: { type: 'bank' | 'ewallet'; onDone: () => 
   const [provider, setProvider] = useState('')
   const [name,     setName]     = useState('')
   const [saving,   setSaving]   = useState(false)
+  const [balance,  setBalance]  = useState('')
 
   // Auto-sync name whenever provider changes
   const handleProviderSelect = (p: string) => {
@@ -189,7 +190,7 @@ function WalletForm({ type, onDone }: { type: 'bank' | 'ewallet'; onDone: () => 
     if (!finalName) return
     setSaving(true)
     try {
-      await addWalletAccount({ type, name: finalName, balance: 0 })
+      await addWalletAccount({ type, name: finalName, balance: Number(balance) || 0 })
       onDone()
     } catch { /* toast already shown */ }
     finally { setSaving(false) }
@@ -218,6 +219,25 @@ function WalletForm({ type, onDone }: { type: 'bank' | 'ewallet'; onDone: () => 
           value={name}
           onChange={e => setName(e.target.value)}
           placeholder={type === 'bank' ? 'Pilih bank dulu' : 'Pilih e-wallet dulu'}
+          className="w-full px-4 py-3 rounded-2xl text-[13px] outline-none"
+          style={{
+            background: 'var(--surface-card)',
+            border:     '1px solid var(--border)',
+            color:      'var(--text-primary)',
+          }}
+        />
+      </div>
+
+      {/* Optional opening balance */}
+      <div>
+        <p className="text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>
+          SALDO AWAL (OPSIONAL)
+        </p>
+        <input
+          value={balance}
+          onChange={e => setBalance(e.target.value.replace(/[^\d]/g, ''))}
+          inputMode="numeric"
+          placeholder="0"
           className="w-full px-4 py-3 rounded-2xl text-[13px] outline-none"
           style={{
             background: 'var(--surface-card)',

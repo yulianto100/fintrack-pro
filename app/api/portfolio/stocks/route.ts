@@ -82,6 +82,8 @@ export async function PATCH(request: Request) {
 
       const holding: StockHolding = snap.val()
       const lotsToSell = parseInt(sellLots)
+      if (!Number.isFinite(lotsToSell) || lotsToSell <= 0)
+        return NextResponse.json({ success: false, error: 'Jumlah lot tidak valid' }, { status: 400 })
       if (lotsToSell > holding.lots)
         return NextResponse.json({ success: false, error: 'Jumlah lot melebihi kepemilikan' }, { status: 400 })
 

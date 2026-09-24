@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import bcrypt from 'bcryptjs'
+import { emailHashKey, legacyEmailKey } from '@/lib/email-index'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -57,10 +58,12 @@ export async function POST(request: Request) {
 
     // If email exists, also register email index so user can login with email+password
     if (email) {
-      const emailKey = email.toLowerCase().replace(/\./g, '_dot_').replace(/@/g, '_at_')
-      const emailIdx = await db.ref(`emailIndex/${emailKey}`).get()
+      const normEmail = email.toLowerCase()
+      const legacyKey = legacyEmailKey(normEmail)
+      const emailIdx = await db.ref(`emailIndex/${legacyKey}`).get()
+      await db.ref(`emailIndex/${emailHashKey(normEmail)}`).set(userId)
       if (!emailIdx.exists()) {
-        await db.ref(`emailIndex/${emailKey}`).set(userId)
+        await db.ref(`emailIndex/${legacyKey}`).set(userId)
       }
     }
 

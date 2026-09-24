@@ -1,5 +1,7 @@
 'use client'
 
+import { useRouter } from 'next/navigation'
+
 import { useCallback, useMemo, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
@@ -46,8 +48,11 @@ export function NotificationCenter({ open, onClose }: Props) {
     }
   }, [refetch])
 
+  const router = useRouter()
+
   const handleClick = useCallback(async (notification: Notification) => {
     onClose()
+    if (notification.link) router.push(notification.link)
     if (!notification.read) {
       fetch('/api/notifications', {
         method: 'PATCH',
@@ -56,7 +61,7 @@ export function NotificationCenter({ open, onClose }: Props) {
       }).catch(() => {})
       refetch()
     }
-  }, [refetch, onClose])
+  }, [refetch, onClose, router])
 
   const handleDelete = useCallback(async (id: string, event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation()

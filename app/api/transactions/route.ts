@@ -74,7 +74,10 @@ export async function GET(request: Request) {
   const wallet          = searchParams.get('wallet')
   const walletAccountId = searchParams.get('walletAccountId')
   const tagsParam       = searchParams.getAll('tag')
-  const limit           = Math.min(parseInt(searchParams.get('limit') || '300'), 1000)
+  const rawLimit        = parseInt(searchParams.get('limit') || '300', 10)
+  const limit           = !Number.isFinite(rawLimit) || rawLimit <= 0
+    ? 10000
+    : Math.min(rawLimit, 1000)
 
   try {
     const db   = getAdminDatabase()

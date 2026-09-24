@@ -3,7 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { calcSBN } from '@/lib/investment-calculator'
-import { addMonths } from 'date-fns'
+import { addMonthsToDateKey } from '@/lib/utils'
 import type { SBNHolding } from '@/types'
 
 async function getUserId(): Promise<string | null> {
@@ -40,7 +40,7 @@ export async function POST(request: Request) {
     const parsedRate        = parseFloat(annualRate)
     const parsedTaxRate     = parseFloat(taxRate || '10')
     const parsedTenor       = parseInt(tenorMonths)
-    const maturityDate      = addMonths(new Date(startDate), parsedTenor).toISOString().split('T')[0]
+    const maturityDate      = addMonthsToDateKey(startDate, parsedTenor)
     const { grossReturn, taxAmount, netReturn, totalFinal } = calcSBN(parsedNominal, parsedRate, parsedTenor, parsedTaxRate)
 
     const db     = getAdminDatabase()
@@ -73,6 +73,28 @@ export async function PATCH(request: Request) {
   try {
     const { id, ...updates } = await request.json()
     if (!id) return NextResponse.json({ success: false, error: 'id wajib diisi' }, { status: 400 })
+
+    // Recompute derived fields whenever a financial input changes, so
+    // netReturn/totalFinal/maturityDate never drift from nominal/rate/tenor.
+    const touchesFinancials = ['nominal', 'annualRate', 'taxRate', 'tenorMonths', 'startDate']
+      .some((k) => updates[k] !== undefined)
+    if (touchesFinancials) {
+      const db   = getAdminDatabase()
+      const snap = await db.ref(`users/${userId}/portfolio/sbn/${id}`).get()
+      if (snap.exists()) {
+        const cur = snap.val() as SBNHolding
+        const n = Number(updates.nominal      ?? cur.nominal)
+        const r = Number(updates.annualRate   ?? cur.annualRate)
+        const t = Number(updates.taxRate      ?? cur.taxRate)
+        const m = Number(updates.tenorMonths  ?? cur.tenorMonths)
+        const s = String(updates.startDate    ?? cur.startDate)
+        if (![n, r, t, m].every(Number.isFinite) || m <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(s))
+          return NextResponse.json({ success: false, error: 'Nilai tidak valid' }, { status: 400 })
+        const { grossReturn, taxAmount, netReturn, totalFinal } = calcSBN(n, r, m, t)
+        Object.assign(updates, { grossReturn, taxAmount, netReturn, totalFinal, maturityDate: addMonthsToDateKey(s, m) })
+      }
+    }
+
     await getAdminDatabase().ref(`users/${userId}/portfolio/sbn/${id}`).update({ ...updates, updatedAt: new Date().toISOString() })
     return NextResponse.json({ success: true })
   } catch (err) {

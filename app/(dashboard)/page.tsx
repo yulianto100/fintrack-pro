@@ -12,7 +12,7 @@ import { getCurrentMonth } from '@/lib/utils'
 import { isExpenseForSummary, isExpenseForWalletBalance, isIncomeForWalletBalance } from '@/lib/transaction-rules'
 import type {
   Transaction, GoldHolding, StockHolding,
-  Deposit, BudgetStatus, SBNHolding, ReksadanaHolding,
+  Deposit, BudgetStatus, SBNHolding, ReksadanaHolding, CreditCard,
 } from '@/types'
 import { QuickAddFAB } from '@/components/transactions/QuickAddFAB'
 import { CreditCardDashboardSection } from '@/components/credit-card/CreditCardDashboardSection'
@@ -37,6 +37,7 @@ export default function DashboardPage() {
   const requestedAction = searchParams.get('action')
 
   const { data: allTx, refetch: refetchAllTx } = useApiList<Transaction>('/api/transactions?limit=500', { refreshMs: 60000 })
+  const { data: creditCards } = useApiList<CreditCard>('/api/credit-cards', { refreshMs: 60000 })
   const { data: walletAccounts, refetch: refetchWalletAccounts } = useApiList<{ id: string; name: string; type: 'bank' | 'ewallet'; balance: number }>('/api/wallet-accounts', { refreshMs: 30000 })
   const { data: goldHoldings, refetch: refetchGoldHoldings } = useApiList<GoldHolding>('/api/portfolio/gold', { refreshMs: 60000 })
   const { data: stocks, refetch: refetchStocks } = useApiList<StockHolding>('/api/portfolio/stocks', { refreshMs: 60000 })
@@ -122,7 +123,8 @@ export default function DashboardPage() {
   )
 
   const depositValue = useMemo(
-    () => deposits.filter((d) => d.status === 'active').reduce((sum, d) => sum + d.nominal, 0),
+    () => deposits.filter((d) => d.status === 'active')
+      .reduce((sum, d) => sum + (d.netFinalValue ?? d.finalValue ?? d.nominal ?? 0), 0),
     [deposits],
   )
 
@@ -140,7 +142,12 @@ export default function DashboardPage() {
     () => reksadanaList.reduce((sum, h) => sum + h.unit * h.currentNAV, 0),
     [reksadanaList],
   )
-  const totalWealth = walletTotal + goldValue + depositValue + stockValue + sbnValue + reksadanaValue
+  // Outstanding card debt is a liability — "net" worth must subtract it.
+  const cardDebt = useMemo(
+    () => (creditCards || []).reduce((sum, c) => sum + (Number(c.used) || 0), 0),
+    [creditCards],
+  )
+  const totalWealth = walletTotal + goldValue + depositValue + stockValue + sbnValue + reksadanaValue - cardDebt
 
   const animatedWealth = useCountUp(totalWealth, 800, !hidden && mounted)
 
@@ -149,7 +156,7 @@ export default function DashboardPage() {
   const monthlyChangePct = (monthlyChange / prevWealthBase) * 100
 
   useEffect(() => {
-    if (totalWealth > 0 && allTx.length > 0) {
+    if (totalWealth > 0) {
       fetch('/api/net-worth-history', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

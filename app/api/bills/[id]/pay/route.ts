@@ -107,18 +107,24 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         [`users/${userId}/bills/${(await params).id}/updatedAt`]: now,
       }
       if (bill.recurring === 'monthly' || bill.recurring === 'yearly') {
-        const nextRef = db.ref(`users/${userId}/bills`).push()
-      const nextBill: Bill = {
-        ...bill,
-        id: nextRef.key!,
-        dueDate: advanceDateKey(bill.dueDate, bill.recurring),
-        isPaid: false,
-        createdAt: now,
-        updatedAt: now,
-      }
-      delete nextBill.paidDate
-      delete nextBill.paidTransactionId
-        updates[`users/${userId}/bills/${nextRef.key}`] = nextBill
+        // A malformed dueDate must not block the payment itself — skip the
+        // next occurrence instead of failing the whole request with a 500.
+        try {
+          const nextRef = db.ref(`users/${userId}/bills`).push()
+          const nextBill: Bill = {
+            ...bill,
+            id: nextRef.key!,
+            dueDate: advanceDateKey(bill.dueDate, bill.recurring),
+            isPaid: false,
+            createdAt: now,
+            updatedAt: now,
+          }
+          delete nextBill.paidDate
+          delete nextBill.paidTransactionId
+          updates[`users/${userId}/bills/${nextRef.key}`] = nextBill
+        } catch (nextErr) {
+          console.warn('[POST /api/bills/[id]/pay] skip next occurrence:', nextErr)
+        }
       }
       await db.ref().update(updates)
 

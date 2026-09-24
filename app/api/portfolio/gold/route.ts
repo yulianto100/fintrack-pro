@@ -91,6 +91,8 @@ export async function PATCH(request: Request) {
 
       const holding: GoldHolding = snap.val()
       const gramsToSell = parseFloat(sellGrams)
+      if (!Number.isFinite(gramsToSell) || gramsToSell <= 0)
+        return NextResponse.json({ success: false, error: 'Jumlah gram tidak valid' }, { status: 400 })
 
       if (gramsToSell > holding.grams)
         return NextResponse.json({ success: false, error: 'Gram melebihi kepemilikan' }, { status: 400 })

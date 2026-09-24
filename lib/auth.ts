@@ -2,6 +2,7 @@ import { NextAuthOptions } from 'next-auth'
 import GoogleProvider from 'next-auth/providers/google'
 import CredentialsProvider from 'next-auth/providers/credentials'
 import { getAdminDatabase } from './firebase-admin'
+import { lookupEmailUid } from './email-index'
 import bcrypt from 'bcryptjs'
 
 // ─── User setup ───────────────────────────────────────────────────────────────
@@ -87,17 +88,15 @@ export const authOptions: NextAuthOptions = {
         let uid: string | null = null
 
         if (isEmail) {
-          // Lookup via emailIndex (flat, no orderByChild needed)
-          const emailKey = identifier.toLowerCase().replace(/\./g, '_dot_').replace(/@/g, '_at_')
-          const snap = await db.ref(`emailIndex/${emailKey}`).get()
-          if (snap.exists()) uid = snap.val() as string
+          // Lookup via emailIndex — collision-free hash key first, legacy key as fallback
+          uid = await lookupEmailUid(db, identifier)
         } else {
           // Lookup via usernameIndex
           const snap = await db.ref(`usernameIndex/${identifier}`).get()
           if (snap.exists()) uid = snap.val() as string
         }
 
-        if (!uid) throw new Error('Email atau username tidak ditemukan')
+        if (!uid) throw new Error('Email/username atau password salah')
 
         const authSnap = await db.ref(`users/${uid}/auth`).get()
         if (!authSnap.exists()) throw new Error('Data akun tidak ditemukan')

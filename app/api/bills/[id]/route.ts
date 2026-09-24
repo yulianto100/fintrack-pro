@@ -43,7 +43,16 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       const amount = Number(body.amount)
       if (Number.isFinite(amount) && amount > 0) updates.amount = amount
     }
-    if (typeof body.dueDate === 'string') updates.dueDate = body.dueDate.slice(0, 10)
+    if (typeof body.dueDate === 'string') {
+      const dk = body.dueDate.slice(0, 10)
+      const [dy, dm, dd] = dk.split('-').map(Number)
+      const dParsed = new Date(dy, dm - 1, dd)
+      const valid = /^\d{4}-\d{2}-\d{2}$/.test(dk) &&
+        dParsed.getFullYear() === dy && dParsed.getMonth() === dm - 1 && dParsed.getDate() === dd
+      if (!valid)
+        return NextResponse.json({ success: false, error: 'Tanggal tidak valid' }, { status: 400 })
+      updates.dueDate = dk
+    }
     if (typeof body.categoryId === 'string') updates.categoryId = body.categoryId
     if (typeof body.categoryName === 'string') updates.categoryName = body.categoryName
     if (typeof body.categoryIcon === 'string') updates.categoryIcon = body.categoryIcon

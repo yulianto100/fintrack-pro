@@ -204,8 +204,14 @@ export async function GET() {
     }
   }
 
-  const hasReusableSnapshot = results.some((result) => result.price.sourceUrl !== 'fallback')
-  if (hasReusableSnapshot) setServerCache(LAST_KNOWN_KEY, data, LAST_KNOWN_TTL_S)
+  // Persist only genuine vendor snapshots — never fallback or last-known
+  // entries, otherwise fictional prices get replayed as "last-known" for 24h.
+  const reusable: GoldPriceMap = {}
+  for (const result of results) {
+    if (result.price.sourceUrl === 'fallback' || result.price.sourceUrl === 'last-known') continue
+    reusable[result.price.source] = data[result.price.source]
+  }
+  if (Object.keys(reusable).length > 0) setServerCache(LAST_KNOWN_KEY, reusable, LAST_KNOWN_TTL_S)
 
   const meta: GoldPricesMeta = {
     durationMs: Date.now() - startedAt,

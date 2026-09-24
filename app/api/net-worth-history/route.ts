@@ -18,7 +18,8 @@ export async function GET(request: Request) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
 
-  const limit = parseInt(new URL(request.url).searchParams.get('limit') || '30')
+  const rawLimit = Number(new URL(request.url).searchParams.get('limit'))
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 365) : 30
 
   try {
     const db   = getAdminDatabase()
@@ -49,26 +50,23 @@ export async function POST(request: Request) {
     const { value } = await request.json()
     if (typeof value !== 'number') return NextResponse.json({ success: false, error: 'value required' }, { status: 400 })
 
-    const db     = getAdminDatabase()
-    const ref    = db.ref(`users/${userId}/netWorthHistory`)
-    const newRef = ref.push()
-    const now    = new Date().toISOString()
+    const db  = getAdminDatabase()
+    const now = new Date().toISOString()
 
-    // Deduplicate: skip if we already saved a snapshot within the last hour
-    const recentSnap = await ref.orderByChild('createdAt').limitToLast(1).get()
-    if (recentSnap.exists()) {
-      const [lastKey, rawLast] = Object.entries(recentSnap.val())[0] as [string, NetWorthSnapshot]
-      const last: NetWorthSnapshot = { ...rawLast, id: rawLast.id || lastKey }
-      const diffMs = Date.now() - new Date(last.createdAt).getTime()
-      if (diffMs < 3600_000) {
-        // Just update the latest value
-        await db.ref(`users/${userId}/netWorthHistory/${last.id}`).update({ value, createdAt: now })
-        return NextResponse.json({ success: true, data: { ...last, value, createdAt: now } })
-      }
+    // Append-only, one snapshot per WIB calendar day. The day's value is
+    // updated in place (so intraday edits don't create thousands of points)
+    // but createdAt is the FIRST time we saw the day — history never moves.
+    const dayKey = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
+    const dayRef = db.ref(`users/${userId}/netWorthHistory/day_${dayKey}`)
+    const existing = await dayRef.get()
+    if (existing.exists()) {
+      const prev = existing.val() as NetWorthSnapshot
+      await dayRef.update({ value, updatedAt: now })
+      return NextResponse.json({ success: true, data: { ...prev, value, updatedAt: now } })
     }
 
-    const snapshot: NetWorthSnapshot = { id: newRef.key!, userId, value, createdAt: now }
-    await newRef.set(snapshot)
+    const snapshot: NetWorthSnapshot = { id: `day_${dayKey}`, userId, value, createdAt: now }
+    await dayRef.set(snapshot)
     return NextResponse.json({ success: true, data: snapshot }, { status: 201 })
   } catch (err) {
     console.error('[POST /api/net-worth-history]', err)

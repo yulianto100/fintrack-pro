@@ -162,7 +162,7 @@ function detectFrequencySpikes(transactions: Transaction[]): SpendingAnomaly[] {
   for (const tx of expenses) {
     const txDate = new Date(tx.date)
     if (txDate < thirtyDaysAgo) continue
-    const dateKey = tx.date.split('T')[0]
+    const dateKey = (tx.date || '').split('T')[0]
     dailyCounts[dateKey] = (dailyCounts[dateKey] || 0) + 1
     dailyAmounts[dateKey] = (dailyAmounts[dateKey] || 0) + tx.amount
   }

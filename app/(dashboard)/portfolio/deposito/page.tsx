@@ -97,8 +97,6 @@ export default function DepositoPage() {
     const matured = list.filter((d) => d.percentComplete >= 100 && d.status === 'active')
     if (matured.length === 0) return
 
-    const category = await getOrCreateInvestasiCategory()
-
     for (const d of matured) {
       try {
         await fetch('/api/portfolio/deposits', {
@@ -106,24 +104,14 @@ export default function DepositoPage() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: d.id, status: 'matured', updatedAt: new Date().toISOString() }),
         })
+        // Payout income transaction + wallet credit are created server-side by
+        // the PATCH handler (idempotent, keyed `deposit_payout_<id>`) — the
+        // browser must NOT create its own income row or the payout can double.
         const finalAmount  = d.netFinalValue ?? d.finalValue
         const wallet       = (d.targetWallet as WalletType) || 'bank'
         const walletLabel  = WALLET_OPTS.find(w => w.value === wallet)?.label ?? wallet
-        const accountId    = d.targetWalletAccountId || undefined
         const accountName  = d.targetWalletAccountName || walletLabel
 
-        await fetch('/api/transactions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: 'income', amount: finalAmount, wallet,
-            ...(accountId && { walletAccountId: accountId }),
-            description: `Deposito jatuh tempo: ${d.bankName}`,
-            date: new Date().toISOString().split('T')[0],
-            categoryId: category.id, categoryName: category.name, categoryIcon: category.icon,
-            isSystemTransaction: true,
-          }),
-        })
         toast.success(`🏦 Deposito ${d.bankName} cair — ${formatCurrency(finalAmount)} masuk ke ${accountName}`, { duration: 5000 })
       } catch { /* silent fail */ }
     }

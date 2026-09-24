@@ -47,15 +47,25 @@ export function formatMonth(dateString: string): string {
 }
 
 // ---- DEPOSIT CALCULATIONS ----
+/** Calendar-safe month offset for YYYY-MM-DD keys (no timezone drift). */
+export function addMonthsToDateKey(dateKey: string, months: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey)
+  if (!m) throw new Error('Tanggal tidak valid')
+  const year = Number(m[1]); const month = Number(m[2]); const day = Number(m[3])
+  const targetMonthIndex = month - 1 + months
+  const targetYear = year + Math.floor(targetMonthIndex / 12)
+  const targetMonth = ((targetMonthIndex % 12) + 12) % 12
+  const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate()
+  return new Date(Date.UTC(targetYear, targetMonth, Math.min(day, lastDay))).toISOString().slice(0, 10)
+}
+
 export function calculateDepositMaturity(
   nominal: number,
   interestRate: number,
   tenorMonths: number,
   startDate: string
 ): { maturityDate: string; finalValue: number; totalInterest: number } {
-  const start = parseISO(startDate)
-  const maturity = addMonths(start, tenorMonths)
-  const maturityDate = maturity.toISOString().split('T')[0]
+  const maturityDate = addMonthsToDateKey(startDate, tenorMonths)
   
   // Simple interest: P × r × t
   // where r = annual rate / 12 per month, t = tenorMonths

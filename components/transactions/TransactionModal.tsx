@@ -517,6 +517,9 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
       }
 
       onClose(result)
+    } catch {
+      // Error toast already shown by the hook — keep the modal open so the
+      // user can retry without losing the form (matches the add-flow behavior).
     } finally {
       setSaving(false)
     }

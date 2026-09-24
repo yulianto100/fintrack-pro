@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { claimIdentity } from '@/lib/identity-claim'
+import { findDuplicateEmailUid, emailHashKey, legacyEmailKey } from '@/lib/email-index'
 import { randomUUID } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 
@@ -34,7 +35,8 @@ export async function POST(request: Request) {
     const email        = session.user?.email || ''
     if (!email)
       return NextResponse.json({ success: false, error: 'Email sesi tidak valid' }, { status: 400 })
-    const emailKey     = email.toLowerCase().replace(/\./g, '_dot_').replace(/@/g, '_at_')
+    const normEmail    = email.toLowerCase()
+    const legacyKey    = legacyEmailKey(normEmail)
 
     const completionToken = randomUUID()
     const userRef = db.ref(`users/${userId}`)
@@ -59,15 +61,16 @@ export async function POST(request: Request) {
       })
     }
 
-    const [existingUsername, existingEmail] = await Promise.all([
+    const [existingUsername, duplicateEmailUid, legacyIdx] = await Promise.all([
       db.ref(`usernameIndex/${uname}`).get(),
-      db.ref(`emailIndex/${emailKey}`).get(),
+      findDuplicateEmailUid(db, normEmail),
+      db.ref(`emailIndex/${legacyKey}`).get(),
     ])
     if (existingUsername.exists() && existingUsername.val() !== userId) {
       await releaseCompletionClaim().catch(() => {})
       return NextResponse.json({ success: false, error: 'Username sudah digunakan' }, { status: 409 })
     }
-    if (existingEmail.exists() && existingEmail.val() !== userId) {
+    if (duplicateEmailUid && duplicateEmailUid !== userId) {
       await releaseCompletionClaim().catch(() => {})
       return NextResponse.json({ success: false, error: 'Email sudah digunakan akun lain' }, { status: 409 })
     }
@@ -96,7 +99,8 @@ export async function POST(request: Request) {
           updatedAt: now,
         },
         [`usernameIndex/${uname}`]: userId,
-        [`emailIndex/${emailKey}`]: userId,
+        [`emailIndex/${emailHashKey(normEmail)}`]: userId,
+        ...(!legacyIdx.exists() || legacyIdx.val() === userId ? { [`emailIndex/${legacyKey}`]: userId } : {}),
         [`users/${userId}/profile/name`]: uname,
         [`users/${userId}/profile/hasCredentials`]: true,
         [`users/${userId}/profile/profileCompleted`]: true,

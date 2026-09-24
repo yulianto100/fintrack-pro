@@ -30,7 +30,7 @@ function prevYM(): string {
 
 function sumBy(txs: Transaction[], type: string, month?: string): number {
   return txs
-    .filter((t) => (type === 'expense' ? isExpenseForSummary(t) : t.type === type) && (!month || t.date.startsWith(month)))
+    .filter((t) => (type === 'expense' ? isExpenseForSummary(t) : t.type === type) && (!month || (t.date || '').startsWith(month)))
     .reduce((s, t) => s + t.amount, 0)
 }
 
@@ -89,8 +89,8 @@ export function getTopCategories(
   const thisM = ym()
   const lastM = prevYM()
 
-  const thisExpenses = transactions.filter((t) => isExpenseForSummary(t) && t.date.startsWith(thisM))
-  const lastExpenses = transactions.filter((t) => isExpenseForSummary(t) && t.date.startsWith(lastM))
+  const thisExpenses = transactions.filter((t) => isExpenseForSummary(t) && (t.date || '').startsWith(thisM))
+  const lastExpenses = transactions.filter((t) => isExpenseForSummary(t) && (t.date || '').startsWith(lastM))
 
   const thisTotal = thisExpenses.reduce((s, t) => s + t.amount, 0)
 
@@ -219,7 +219,7 @@ export function predictBalanceDepletion(
 function catMap(txs: Transaction[], month: string): Record<string, number> {
   const map: Record<string, number> = {}
   txs
-    .filter((t) => isExpenseForSummary(t) && t.date.startsWith(month))
+    .filter((t) => isExpenseForSummary(t) && (t.date || '').startsWith(month))
     .forEach((t) => {
       const key = t.categoryName || 'Lainnya'
       map[key] = (map[key] || 0) + t.amount

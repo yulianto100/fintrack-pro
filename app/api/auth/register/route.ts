@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { ensureUserSetup } from '@/lib/auth'
 import { claimIdentity } from '@/lib/identity-claim'
+import { findDuplicateEmailUid, emailHashKey, legacyEmailKey } from '@/lib/email-index'
 
 export async function POST(request: Request) {
   try {
@@ -18,6 +19,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'Password wajib diisi' }, { status: 400 })
     if (password.length < 8)
       return NextResponse.json({ success: false, error: 'Password minimal 8 karakter' }, { status: 400 })
+    if (Buffer.byteLength(password, 'utf8') > 72)
+      return NextResponse.json({ success: false, error: 'Password terlalu panjang (maks 72 byte)' }, { status: 400 })
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
       return NextResponse.json({ success: false, error: 'Format email tidak valid' }, { status: 400 })
     if (!/^[a-zA-Z0-9_]{3,20}$/.test(username.trim()))
@@ -30,14 +33,15 @@ export async function POST(request: Request) {
     // ── Cek duplikat menggunakan flat index (tidak butuh Firebase index rules) ──
     // Email index: emailIndex/{encoded_email} = uid
     // Username index: usernameIndex/{username} = uid
-    const emailKey = norm.replace(/\./g, '_dot_').replace(/@/g, '_at_')
+    const legacyKey = legacyEmailKey(norm)
 
-    const [emailIdx, usernameIdx] = await Promise.all([
-      db.ref(`emailIndex/${emailKey}`).get(),
+    const [duplicateUid, usernameIdx, legacyIdx] = await Promise.all([
+      findDuplicateEmailUid(db, norm),
       db.ref(`usernameIndex/${uname}`).get(),
+      db.ref(`emailIndex/${legacyKey}`).get(),
     ])
 
-    if (emailIdx.exists())
+    if (duplicateUid)
       return NextResponse.json({ success: false, error: 'Email sudah terdaftar' }, { status: 409 })
     if (usernameIdx.exists())
       return NextResponse.json({ success: false, error: 'Username sudah digunakan' }, { status: 409 })
@@ -52,12 +56,19 @@ export async function POST(request: Request) {
 
     try {
       // Simpan auth, legacy indexes, dan claim permanen dalam satu atomic root update.
+      // Hash key is collision-free; the legacy key is kept for old lookups
+      // but only written when no other account already holds it.
+      const emailIndexUpdates: Record<string, string> = {
+        [`emailIndex/${emailHashKey(norm)}`]: uid,
+      }
+      if (!legacyIdx.exists()) emailIndexUpdates[`emailIndex/${legacyKey}`] = uid
+
       await db.ref().update({
         [`users/${uid}/auth`]: {
           uid, username: uname, email: norm, passwordHash, hasPassword: true,
           createdAt: new Date().toISOString(),
         },
-        [`emailIndex/${emailKey}`]: uid,
+        ...emailIndexUpdates,
         [`usernameIndex/${uname}`]: uid,
         ...identityClaim.activeUpdates(),
       })

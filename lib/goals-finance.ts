@@ -68,7 +68,7 @@ function sumTx(
   month?: string
 ): number {
   return txs
-    .filter((t) => t.type === type && (!month || t.date.startsWith(month)))
+    .filter((t) => t.type === type && (!month || (t.date || '').startsWith(month)))
     .reduce((s, t) => s + t.amount, 0)
 }
 

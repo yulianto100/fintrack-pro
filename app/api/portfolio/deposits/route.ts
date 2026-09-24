@@ -107,6 +107,24 @@ export async function PATCH(request: Request) {
     }
 
     await getAdminDatabase().ref(`users/${userId}/portfolio/deposits/${id}`).update(updates)
+
+    // When a deposit is marked matured (browser auto-complete flow), trigger the
+    // idempotent server payout right away — the deterministic tx key means the
+    // cron and this route can never double-credit. Fire-and-forget so the
+    // status update itself never fails because of payout issues.
+    if (updates.status === 'matured') {
+      try {
+        const db   = getAdminDatabase()
+        const snap = await db.ref(`users/${userId}/portfolio/deposits/${id}`).get()
+        if (snap.exists()) {
+          const { payoutMaturedDeposit } = await import('@/lib/notifications')
+          await payoutMaturedDeposit(db, userId, id, snap.val() as Deposit)
+        }
+      } catch (payoutErr) {
+        console.warn('[PATCH /api/portfolio/deposits] payout deferred to cron:', payoutErr)
+      }
+    }
+
     return NextResponse.json({ success: true })
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })

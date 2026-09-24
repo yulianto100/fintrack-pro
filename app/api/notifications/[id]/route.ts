@@ -23,7 +23,12 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
 
   try {
     const db = getAdminDatabase()
-    await db.ref(`users/${userId}/notifications/${(await params).id}`).remove()
+    const id = (await params).id
+    await db.ref(`users/${userId}/notifications/${id}`).remove()
+    // Keep the dedupe index from growing forever: drop the matching claim.
+    if (id.startsWith('dedupe_')) {
+      await db.ref(`users/${userId}/notificationIndex/${id.slice('dedupe_'.length)}`).remove().catch(() => {})
+    }
     return NextResponse.json({ success: true })
   } catch (err) {
     console.error('[DELETE /api/notifications/[id]]', err)

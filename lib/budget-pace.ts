@@ -37,6 +37,11 @@ function ymFromBudget(month: string): { y: number; m: number } {
   return { y, m: m - 1 }
 }
 
+function monthKeyOf(date: string): string {
+  const m = /^(\d{4})-(\d{1,2})/.exec(date || '')
+  return m ? `${m[1]}-${String(Number(m[2])).padStart(2, '0')}` : ''
+}
+
 export function getBudgetPace(budgets: BudgetStatus[], transactions: Transaction[], now: Date = new Date()): BudgetPace[] {
   if (budgets.length === 0) return []
 
@@ -55,7 +60,7 @@ export function getBudgetPace(budgets: BudgetStatus[], transactions: Transaction
     let projectedSpend = 0
     if (elapsed > 0) {
       const matched = transactions.filter(
-        (t) => t.categoryId === b.categoryId && isExpenseForSummary(t) && t.date.startsWith(todayYM)
+        (t) => t.categoryId === b.categoryId && isExpenseForSummary(t) && monthKeyOf(t.date) === todayYM
       )
       const realSpent = matched.reduce((s, t) => s + t.amount, 0)
       const dailyReal = realSpent / elapsed

@@ -67,8 +67,8 @@ async function fetchStockPrice(symbol: string): Promise<StockPrice | null> {
     const meta = result.meta
     const currentPrice = meta.regularMarketPrice
     const previousClose = meta.previousClose || meta.chartPreviousClose
-    const change = currentPrice - previousClose
-    const changePercent = (change / previousClose) * 100
+    const change = previousClose ? currentPrice - previousClose : 0
+    const changePercent = previousClose ? (change / previousClose) * 100 : 0
     
     return {
       symbol: symbol.toUpperCase(),

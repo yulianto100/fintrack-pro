@@ -1,6 +1,7 @@
 import { getAdminDatabase } from './firebase-admin'
 import { persistNotificationOnce } from './notifications-store'
-import type { Deposit } from '@/types'
+import { calculateWalletBalance, inferOpeningBalance } from './wallet-balance'
+import type { Deposit, Transaction, WalletType } from '@/types'
 
 type UserData = {
   portfolio?: {
@@ -18,65 +19,188 @@ export async function sendPushNotification(
   return false
 }
 
-export async function checkDepositNotifications(): Promise<void> {
+const DAY_MS = 24 * 60 * 60 * 1000
+
+function milestoneList(bankName: string) {
+  return [
+    { days: 3, key: 'h3', title: `Deposito ${bankName} jatuh tempo dalam 3 hari` },
+    { days: 2, key: 'h2', title: `Deposito ${bankName} jatuh tempo dalam 2 hari` },
+    { days: 1, key: 'h1', title: `Deposito ${bankName} jatuh tempo BESOK!` },
+    { days: 0, key: 'h0', title: `Deposito ${bankName} cair HARI INI!` },
+  ]
+}
+
+/**
+ * Server-side payout for a matured deposit.
+ * Idempotent:
+ *  - deterministic tx key `deposit_payout_<id>` (new flow), and
+ *  - legacy detection of the browser-created payout (same description+amount)
+ * so the browser auto-complete flow and this cron can never double-credit.
+ */
+export async function payoutMaturedDeposit(
+  db: ReturnType<typeof getAdminDatabase>,
+  userId: string,
+  depositId: string,
+  deposit: Deposit,
+): Promise<void> {
+  const payout = Number(
+    deposit.netFinalValue ?? deposit.finalValue ?? (Number(deposit.nominal || 0) + Number(deposit.totalInterest || 0)),
+  )
+  if (!Number.isFinite(payout) || payout <= 0) return
+
+  const txKey = `deposit_payout_${depositId}`
+  const txRef = db.ref(`users/${userId}/transactions/${txKey}`)
+  const existing = await txRef.get()
+  if (existing.exists()) {
+    if (deposit.status !== 'matured') {
+      await db.ref(`users/${userId}/portfolio/deposits/${depositId}/status`).set('matured')
+    }
+    return
+  }
+
+  const txSnap = await db.ref(`users/${userId}/transactions`).get()
+  const allTxs: Transaction[] = txSnap.exists() ? Object.values(txSnap.val()) : []
+
+  // Legacy: the browser used to create the payout income transaction itself
+  // (random key, same description + amount). Treat that as already paid.
+  const legacyPaid = allTxs.some(
+    (t) =>
+      t.type === 'income' &&
+      t.description === `Deposito jatuh tempo: ${deposit.bankName}` &&
+      Math.abs(Number(t.amount || 0) - payout) < 1,
+  )
+  if (legacyPaid) {
+    if (deposit.status !== 'matured') {
+      await db.ref(`users/${userId}/portfolio/deposits/${depositId}/status`).set('matured')
+    }
+    return
+  }
+
+  const wallet = (deposit.targetWallet as WalletType) || 'bank'
+  const accountId = deposit.targetWalletAccountId
+  const now = new Date().toISOString()
+
+  // Prefer the user's own "Investasi" income category so the payout shows up
+  // exactly like a browser-created one; fall back to a stable synthetic id.
+  let categoryId = 'deposit_payout'
+  let categoryName = 'Investasi'
+  let categoryIcon = '🏦'
   try {
-    const db = getAdminDatabase()
-    const usersRef = db.ref('users')
-    const snapshot = await usersRef.get()
-    if (!snapshot.exists()) return
-    
-    const users = snapshot.val()
-    const today = new Date()
-    today.setHours(0, 0, 0, 0)
-    
-    for (const [userId, userData] of Object.entries(users as Record<string, UserData>)) {
+    const catSnap = await db.ref(`users/${userId}/categories`).get()
+    if (catSnap.exists()) {
+      const cats = Object.values(catSnap.val() as Record<string, { id?: string; name?: string; icon?: string; type?: string }>)
+      const inv = cats.find((c) => (c.name || '').toLowerCase() === 'investasi' && c.type === 'income')
+      if (inv?.id) {
+        categoryId = inv.id
+        categoryName = inv.name || 'Investasi'
+        categoryIcon = inv.icon || '🏦'
+      }
+    }
+  } catch { /* category lookup is best-effort */ }
+
+  const tx: Transaction = {
+    id: txKey,
+    userId,
+    type: 'income',
+    amount: payout,
+    categoryId,
+    categoryName,
+    categoryIcon,
+    description: `Deposito jatuh tempo: ${deposit.bankName}`,
+    date: now.slice(0, 10),
+    wallet,
+    ...(accountId && { walletAccountId: accountId }),
+    tags: ['deposit_payout'],
+    createdAt: now,
+    updatedAt: now,
+  }
+
+  const updates: Record<string, unknown> = {
+    [`users/${userId}/transactions/${txKey}`]: tx,
+    [`users/${userId}/portfolio/deposits/${depositId}/status`]: 'matured',
+    [`users/${userId}/portfolio/deposits/${depositId}/payoutTransactionId`]: txKey,
+    [`users/${userId}/portfolio/deposits/${depositId}/maturedAt`]: now,
+    [`users/${userId}/portfolio/deposits/${depositId}/updatedAt`]: now,
+  }
+
+  // Credit the stored wallet account balance so the dashboard reflects the
+  // proceeds even when the user never opens the portfolio page.
+  if (accountId) {
+    const accountSnap = await db.ref(`users/${userId}/walletAccounts/${accountId}`).get()
+    if (accountSnap.exists()) {
+      const account = accountSnap.val() as { balance?: number; openingBalance?: number }
+      const opening = inferOpeningBalance(allTxs, wallet, accountId, account)
+      updates[`users/${userId}/walletAccounts/${accountId}/openingBalance`] = opening
+      updates[`users/${userId}/walletAccounts/${accountId}/balance`] =
+        opening + calculateWalletBalance(allTxs, wallet, accountId) + payout
+    }
+  }
+
+  await db.ref().update(updates)
+}
+
+export async function checkDepositNotifications(): Promise<void> {
+  const db = getAdminDatabase()
+  const snapshot = await db.ref('users').get()
+  if (!snapshot.exists()) return
+
+  const users = snapshot.val() as Record<string, UserData>
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+
+  for (const [userId, userData] of Object.entries(users)) {
+    try {
       const deposits = userData.portfolio?.deposits
       if (!deposits) continue
-      
+
       for (const [depositId, deposit] of Object.entries(deposits)) {
-        if (deposit.status !== 'active') continue
-        
-        const maturityDate = new Date(deposit.maturityDate)
-        maturityDate.setHours(0, 0, 0, 0)
-        
-        const daysUntilMaturity = Math.round(
-          (maturityDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
-        )
-        
-        const notifSent = deposit.notificationSent || {}
-        
-        const milestones = [
-          { days: 3, key: 'h3', msg: `Deposito ${deposit.bankName} jatuh tempo dalam 3 hari!` },
-          { days: 2, key: 'h2', msg: `Deposito ${deposit.bankName} jatuh tempo dalam 2 hari!` },
-          { days: 1, key: 'h1', msg: `Deposito ${deposit.bankName} jatuh tempo BESOK!` },
-          { days: 0, key: 'h0', msg: `Deposito ${deposit.bankName} cair HARI INI! 🎉` },
-        ]
-        
-        for (const milestone of milestones) {
-          if (daysUntilMaturity === milestone.days && !(notifSent as Record<string, boolean>)[milestone.key]) {
-            // Push removed; in-app notification persists via store
+        try {
+          const maturityDate = new Date(deposit.maturityDate)
+          if (Number.isNaN(maturityDate.getTime())) continue
+          maturityDate.setHours(0, 0, 0, 0)
+          const daysUntilMaturity = Math.round((maturityDate.getTime() - today.getTime()) / DAY_MS)
+
+          // Matured deposits: repair any that were flipped by the old cron
+          // without ever being paid out (idempotent — skips when already paid).
+          if (deposit.status === 'matured') {
+            if (daysUntilMaturity <= 0) await payoutMaturedDeposit(db, userId, depositId, deposit)
+            continue
+          }
+          if (deposit.status !== 'active') continue
+
+          const notifSent = (deposit.notificationSent || {}) as Record<string, boolean>
+          const nominal = Number(deposit.nominal || 0)
+
+          for (const milestone of milestoneList(deposit.bankName)) {
+            if (daysUntilMaturity !== milestone.days || notifSent[milestone.key]) continue
+            let persisted: string | null = null
             try {
-              await persistNotificationOnce(userId, `deposit_maturity_${depositId}_${milestone.days}`, {
+              persisted = await persistNotificationOnce(userId, `deposit_maturity_${depositId}_${milestone.days}`, {
                 type: 'deposit_maturity',
-                title: `Deposito ${deposit.bankName} jatuh tempo ${milestone.days === 0 ? 'hari ini' : `dalam ${milestone.days} hari`}`,
-                message: `Nominal Rp ${deposit.nominal.toLocaleString('id-ID')} akan kembali ke saldo.`,
+                title: milestone.title,
+                message: `Nominal Rp ${nominal.toLocaleString('id-ID')} akan kembali ke saldo.`,
                 icon: '🏦',
                 link: '/portfolio/deposito',
               })
             } catch (err) {
               console.warn('[deposit notification persist]', err)
             }
-            
-            await db.ref(`users/${userId}/portfolio/deposits/${depositId}/notificationSent/${milestone.key}`).set(true)
+            // Only mark the milestone as sent when the notification actually
+            // persisted — otherwise it could never be retried.
+            if (persisted) {
+              await db.ref(`users/${userId}/portfolio/deposits/${depositId}/notificationSent/${milestone.key}`).set(true)
+            }
           }
-        }
-        
-        if (daysUntilMaturity < 0 && deposit.status === 'active') {
-          await db.ref(`users/${userId}/portfolio/deposits/${depositId}/status`).set('matured')
+
+          if (daysUntilMaturity <= 0) {
+            await payoutMaturedDeposit(db, userId, depositId, deposit)
+          }
+        } catch (err) {
+          console.warn(`[deposit check] user=${userId} deposit=${depositId}`, err)
         }
       }
+    } catch (err) {
+      console.warn(`[deposit check] user=${userId}`, err)
     }
-  } catch (error) {
-    console.error('Error checking deposit notifications:', error)
   }
 }

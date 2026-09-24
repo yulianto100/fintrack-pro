@@ -144,9 +144,11 @@ export function useTransactions() {
       refetch()
       syncWalletBalances()
       return json.data
-    } catch {
+    } catch (err) {
       haptics.error()
-      toast.error('Gagal memperbarui transaksi')
+      const message = err instanceof Error && err.message ? err.message : 'Gagal memperbarui transaksi'
+      toast.error(message)
+      throw err
     }
   }, [refetch, syncWalletBalances])
 

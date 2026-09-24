@@ -41,7 +41,8 @@ function GoalsContent() {
   }
 
   const { data: goals,      refetch: refetchGoals   } = useApiList<Goal>('/api/goals',          { refreshMs: 30000 })
-  const { data: budgets,    refetch: refetchBudgets  } = useApiList<BudgetStatus>('/api/budget', { refreshMs: 30000 })
+  const [selectedMonth, setSelectedMonth] = useState(getCurrentMonth())
+  const { data: budgets,    refetch: refetchBudgets  } = useApiList<BudgetStatus>(`/api/budget?month=${selectedMonth}`, { refreshMs: 30000 })
   const { data: categories }                           = useApiList<Category>('/api/categories')
   const { transactions }                               = useTransactions()
 
@@ -55,7 +56,6 @@ function GoalsContent() {
   // Budget state
   const [showAddBudget, setShowAddBudget] = useState(false)
   const [savingBudget,  setSavingBudget]  = useState(false)
-  const [selectedMonth, setSelectedMonth] = useState(getCurrentMonth())
   const [budgetForm,    setBudgetForm]    = useState({ categoryId: '', limitAmount: '' })
   const [showAddBill,   setShowAddBill]   = useState(false)
 

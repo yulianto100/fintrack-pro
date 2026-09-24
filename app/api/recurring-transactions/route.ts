@@ -4,12 +4,16 @@ import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import type { RecurringTransaction, RecurringFrequency } from '@/types'
 
+const FREQUENCIES = new Set<RecurringFrequency>(['daily', 'weekly', 'monthly'])
+const TYPES = new Set(['income', 'expense'])
+
 function nextRunDate(frequency: RecurringFrequency, from: Date = new Date()): string {
   const d = new Date(from)
   if (frequency === 'daily') d.setDate(d.getDate() + 1)
   else if (frequency === 'weekly') d.setDate(d.getDate() + 7)
   else d.setMonth(d.getMonth() + 1)
-  return d.toISOString().split('T')[0]
+  // Local calendar key — toISOString() would shift the day in UTC+7 evenings.
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 // GET — list all recurring transactions for the user
@@ -43,9 +47,16 @@ export async function POST(req: Request) {
     const body = await req.json()
     const { type, amount, categoryId, categoryName, categoryIcon, wallet, walletAccountId, description, frequency } = body
 
-    if (!type || !amount || !categoryId || !wallet || !description || !frequency) {
+    if (!type || amount === undefined || !categoryId || !wallet || !description || !frequency) {
       return NextResponse.json({ success: false, error: 'Missing required fields' }, { status: 400 })
     }
+    if (!TYPES.has(type))
+      return NextResponse.json({ success: false, error: 'Tipe harus income atau expense' }, { status: 400 })
+    if (!FREQUENCIES.has(frequency))
+      return NextResponse.json({ success: false, error: 'Frekuensi tidak valid' }, { status: 400 })
+    const amt = Number(amount)
+    if (!Number.isFinite(amt) || amt <= 0)
+      return NextResponse.json({ success: false, error: 'Jumlah tidak valid' }, { status: 400 })
 
     const db = getAdminDatabase()
     const ref = db.ref(`users/${session.user.id}/recurringTransactions`).push()
@@ -53,7 +64,7 @@ export async function POST(req: Request) {
     const now = new Date().toISOString()
     const item: Omit<RecurringTransaction, 'id'> = {
       userId: session.user.id,
-      type, amount: Number(amount), categoryId, categoryName, categoryIcon,
+      type, amount: amt, categoryId, categoryName, categoryIcon,
       wallet, walletAccountId: walletAccountId || null,
       description, frequency, isActive: true,
       nextRunDate: nextRunDate(frequency as RecurringFrequency),
