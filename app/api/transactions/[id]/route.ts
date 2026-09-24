@@ -108,13 +108,17 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
             dbUpdates[`users/${userId}/creditCards/${newCreditCardId}/updatedAt`] = new Date().toISOString()
           }
         } else {
-          // Same card, only amount changed
-          const amountDelta = newAmount - oldAmount
-          if (amountDelta !== 0) {
+          // Same card (amount changed) OR card newly attached to this transaction.
+          // If the original had no card, the FULL new amount must be charged —
+          // a plain delta would be 0 when the amount is unchanged and the card
+          // would silently never be charged.
+          const amountDelta  = newAmount - oldAmount
+          const chargeAmount = oldCreditCardId ? amountDelta : newAmount
+          if (chargeAmount !== 0) {
             const ccSnap = await db.ref(`users/${userId}/creditCards/${newCreditCardId}`).get()
             if (ccSnap.exists()) {
               const cc      = ccSnap.val()
-              const newUsed = Math.max(0, Number(cc.used || 0) + amountDelta)
+              const newUsed = Math.max(0, Number(cc.used || 0) + chargeAmount)
               dbUpdates[`users/${userId}/creditCards/${newCreditCardId}/used`]      = newUsed
               dbUpdates[`users/${userId}/creditCards/${newCreditCardId}/updatedAt`] = new Date().toISOString()
             }
