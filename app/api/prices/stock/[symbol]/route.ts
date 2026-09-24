@@ -19,9 +19,10 @@ async function fetchStockPriceZpi(symbol: string): Promise<StockPrice | null> {
     const item: ZpiYahooQuoteItem | undefined = res?.items?.[0]
     if (!item) return null
 
-    const currentPrice = item.last ?? 0
-    const previousClose = currentPrice - (item.change ?? 0)
-    const change = item.change ?? 0
+    const currentPrice = Number(item.last ?? 0)
+    if (!Number.isFinite(currentPrice) || currentPrice <= 0) return null
+    const change = Number(item.change ?? 0)
+    const previousClose = currentPrice - change
     const changePercent = item.changePercent ?? (previousClose ? (change / previousClose) * 100 : 0)
 
     return {
@@ -65,8 +66,10 @@ async function fetchStockPrice(symbol: string): Promise<StockPrice | null> {
     if (!result) throw new Error('No data from Yahoo Finance')
     
     const meta = result.meta
-    const currentPrice = meta.regularMarketPrice
-    const previousClose = meta.previousClose || meta.chartPreviousClose
+    const currentPrice = Number(meta.regularMarketPrice)
+    if (!Number.isFinite(currentPrice) || currentPrice <= 0) throw new Error('Invalid price from Yahoo Finance')
+    const rawPrev = Number(meta.previousClose ?? meta.chartPreviousClose)
+    const previousClose = Number.isFinite(rawPrev) && rawPrev > 0 ? rawPrev : null
     const change = previousClose ? currentPrice - previousClose : 0
     const changePercent = previousClose ? (change / previousClose) * 100 : 0
     

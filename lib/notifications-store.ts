@@ -41,9 +41,18 @@ export async function persistNotificationOnce(
   const at = new Date().toISOString()
   const indexRef = db.ref(`users/${userId}/notificationIndex`)
 
+  const pruneBefore = Date.now() - 90 * 24 * 60 * 60 * 1000
   const claim = await indexRef.transaction((current) => {
     if (current?.[dedupeKey] || current?.[hash]) return undefined
-    return { ...(current || {}), [hash]: { id, at } }
+    // Opportunistic pruning: drop claims older than 90 days so the index
+    // cannot grow forever (a claim only needs to outlive its dedupe window).
+    const next: Record<string, { id: string; at: string }> = {}
+    for (const [key, entry] of Object.entries(current || {})) {
+      const at = Date.parse((entry as { at?: string })?.at || '')
+      if (!Number.isFinite(at) || at >= pruneBefore) next[key] = entry as { id: string; at: string }
+    }
+    next[hash] = { id, at }
+    return next
   })
   if (!claim.committed) return null
 

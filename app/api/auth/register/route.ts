@@ -41,10 +41,10 @@ export async function POST(request: Request) {
       db.ref(`emailIndex/${legacyKey}`).get(),
     ])
 
-    if (duplicateUid)
-      return NextResponse.json({ success: false, error: 'Email sudah terdaftar' }, { status: 409 })
-    if (usernameIdx.exists())
-      return NextResponse.json({ success: false, error: 'Username sudah digunakan' }, { status: 409 })
+    // Single message for both collisions — distinguishing "email taken" from
+    // "username taken" lets an attacker enumerate registered accounts.
+    if (duplicateUid || usernameIdx.exists())
+      return NextResponse.json({ success: false, error: 'Email atau username sudah digunakan' }, { status: 409 })
 
     // ── Buat user ──
     const uid          = `u_${randomUUID()}`

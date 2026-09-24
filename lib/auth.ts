@@ -96,16 +96,20 @@ export const authOptions: NextAuthOptions = {
           if (snap.exists()) uid = snap.val() as string
         }
 
-        if (!uid) throw new Error('Email/username atau password salah')
+        // Every credential failure returns the SAME message — distinct errors
+        // (unknown user / no password / wrong password) let an attacker
+        // enumerate accounts and their login method.
+        const invalid = 'Email/username atau password salah'
+        if (!uid) throw new Error(invalid)
 
         const authSnap = await db.ref(`users/${uid}/auth`).get()
-        if (!authSnap.exists()) throw new Error('Data akun tidak ditemukan')
+        if (!authSnap.exists()) throw new Error(invalid)
 
         const auth = authSnap.val() as { passwordHash?: string; username?: string; email?: string }
-        if (!auth.passwordHash) throw new Error('Akun ini tidak memiliki password. Gunakan login Google.')
+        if (!auth.passwordHash) throw new Error(invalid)
 
         const valid = await bcrypt.compare(creds.password, auth.passwordHash)
-        if (!valid) throw new Error('Password salah')
+        if (!valid) throw new Error(invalid)
 
         const profileSnap = await db.ref(`users/${uid}/profile`).get()
         const profile     = profileSnap.exists() ? profileSnap.val() : {}

@@ -88,7 +88,11 @@ export function enrichDeposit(deposit: Deposit): DepositWithCountdown {
   const daysRemaining = differenceInDays(maturity, today)
   const totalDays = differenceInDays(maturity, start)
   const elapsedDays = differenceInDays(today, start)
-  const percentComplete = Math.min(100, Math.max(0, (elapsedDays / totalDays) * 100))
+  // totalDays can be 0 (same-day maturity) or negative (bad dates) — without
+  // this guard percentComplete becomes NaN and every countdown renders blank.
+  const percentComplete = totalDays > 0
+    ? Math.min(100, Math.max(0, (elapsedDays / totalDays) * 100))
+    : 100
   
   // Accrued interest so far
   const dailyRate = deposit.interestRate / 100 / 365

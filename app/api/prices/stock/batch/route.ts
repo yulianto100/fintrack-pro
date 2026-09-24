@@ -55,9 +55,11 @@ async function fetchStockPriceFallback(symbol: string): Promise<StockPrice | nul
     const data = await res.json()
     const meta = data?.chart?.result?.[0]?.meta
     if (!meta) return null
-    const currentPrice = meta.regularMarketPrice
-    const previousClose = meta.previousClose || meta.chartPreviousClose
-    const change = currentPrice - previousClose
+    const currentPrice = Number(meta.regularMarketPrice)
+    if (!Number.isFinite(currentPrice) || currentPrice <= 0) return null
+    const rawPrev = Number(meta.previousClose ?? meta.chartPreviousClose)
+    const previousClose = Number.isFinite(rawPrev) && rawPrev > 0 ? rawPrev : null
+    const change = previousClose !== null ? currentPrice - previousClose : 0
     return {
       symbol: stripIdxSuffix(symbol),
       name: meta.longName || meta.shortName || symbol,

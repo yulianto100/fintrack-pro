@@ -11,9 +11,9 @@ async function apiFetch<T>(url: string): Promise<T> {
 
 export function useApiData<T>(
   url: string | null,
-  opts: { refreshMs?: number; defaultValue?: T } = {}
+  opts: { refreshMs?: number; defaultValue?: T; refreshEvents?: string[] } = {}
 ) {
-  const { refreshMs = 0, defaultValue = null } = opts
+  const { refreshMs = 0, defaultValue = null, refreshEvents } = opts
   const [data, setData] = useState<T | null>(defaultValue as T | null)
   const [loading, setLoading] = useState(!!url)
   const [error, setError] = useState<string | null>(null)
@@ -59,13 +59,24 @@ export function useApiData<T>(
 
   const refetch = useCallback(() => { fetch_() }, [fetch_])
 
+  // Cross-component invalidation: other pages/hooks dispatch these events
+  // after mutations, so a mounted list refreshes instead of going stale.
+  const eventsKey = refreshEvents?.join('|') ?? ''
+  useEffect(() => {
+    if (!eventsKey) return
+    const handler = () => { fetch_() }
+    const events = eventsKey.split('|')
+    events.forEach((e) => window.addEventListener(e, handler))
+    return () => events.forEach((e) => window.removeEventListener(e, handler))
+  }, [eventsKey, fetch_])
+
   return { data, loading, error, refetch }
 }
 
 // List variant — always returns an array, never null
 export function useApiList<T>(
   url: string | null,
-  opts: { refreshMs?: number } = {}
+  opts: { refreshMs?: number; refreshEvents?: string[] } = {}
 ) {
   const result = useApiData<T[]>(url, { ...opts, defaultValue: [] })
   return { ...result, data: result.data ?? [] }

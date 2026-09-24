@@ -3,9 +3,8 @@
 import { useState, useMemo, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useApiList } from '@/hooks/useApiData'
-import { formatCurrency, formatDate, formatNumber } from '@/lib/utils'
+import { formatCurrency, formatDate, formatNumber, addMonthsToDateKey } from '@/lib/utils'
 import { calcSBN } from '@/lib/investment-calculator'
-import { addMonths } from 'date-fns'
 import type { SBNHolding, SBNType } from '@/types'
 import { Plus, Trash2, X, TrendingUp, Clock, Pencil, AlertCircle } from 'lucide-react'
 import { useBalanceVisibility } from '@/hooks/useBalanceVisibility'
@@ -145,7 +144,7 @@ export default function SBNPage() {
 
   const previewMaturity = useMemo(() => {
     if (!form.startDate || !form.tenorMonths) return null
-    try { return addMonths(new Date(form.startDate), parseInt(form.tenorMonths)).toISOString().split('T')[0] }
+    try { return addMonthsToDateKey(form.startDate, parseInt(form.tenorMonths)) }
     catch { return null }
   }, [form.startDate, form.tenorMonths])
 
@@ -161,17 +160,9 @@ export default function SBNPage() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: h.id, status: 'matured' }),
         })
-        // Auto-create income transaction
-        await fetch('/api/transactions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: 'income', amount: h.totalFinal, wallet: 'bank',
-            description: `SBN jatuh tempo: ${h.seri}`,
-            date: new Date().toISOString().split('T')[0], categoryId: '',
-            isSystemTransaction: true,
-          }),
-        })
+        // Payout income transaction is created server-side by the PATCH
+        // handler (idempotent, keyed `sbn_payout_<id>`) — the browser must
+        // NOT create its own income row or the payout can double.
         toast.success(`🏛️ SBN ${h.seri} jatuh tempo — ${formatCurrency(h.totalFinal)} masuk ke Bank`, { duration: 5000 })
       } catch { /* silent */ }
     }
@@ -244,8 +235,7 @@ export default function SBNPage() {
         parseInt(editForm.tenorMonths),
         taxRateForType(editForm.type)
       )
-      const maturityDate = addMonths(new Date(editForm.startDate), parseInt(editForm.tenorMonths))
-        .toISOString().split('T')[0]
+      const maturityDate = addMonthsToDateKey(editForm.startDate, parseInt(editForm.tenorMonths))
 
       const res = await fetch('/api/portfolio/sbn', {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
@@ -575,7 +565,7 @@ export default function SBNPage() {
           const editPreview = (!editForm.nominal || !editForm.annualRate || !editForm.tenorMonths) ? null
             : calcSBN(parseFloat(editForm.nominal), parseFloat(editForm.annualRate), parseInt(editForm.tenorMonths), taxRateForType(editForm.type))
           const editMat = (!editForm.startDate || !editForm.tenorMonths) ? null
-            : (() => { try { return addMonths(new Date(editForm.startDate), parseInt(editForm.tenorMonths)).toISOString().split('T')[0] } catch { return null } })()
+            : (() => { try { return addMonthsToDateKey(editForm.startDate, parseInt(editForm.tenorMonths)) } catch { return null } })()
           return (
             <ModalShell title={`Edit ${editTarget.seri}`} onClose={() => { setEditTarget(null); setEditErrors({}) }}>
               <div className="px-5 pb-7">

@@ -213,29 +213,22 @@ export default function ReksadanaPage() {
   }
 
   const doDelete = async (id: string) => {
-    // Auto-create income transaction
+    // The cash-out income row is created server-side (idempotent) by the
+    // DELETE handler — pass the NAV we displayed so the payout matches it.
     const h = (holdings || []).find((x) => x.id === id)
-    if (h) {
-      const nav = getEffectiveNAV(h)
-      const { currentValue } = calcReksadana(h.unit, nav, h.buyNAV)
-      try {
-        await fetch('/api/transactions', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: 'income', amount: currentValue, wallet: 'bank',
-            description: `Pencairan reksadana: ${h.productName}`,
-            date: new Date().toISOString().split('T')[0], categoryId: '',
-            isSystemTransaction: true,
-          }),
-        })
-        toast.success(`💰 ${formatCurrency(currentValue)} masuk ke Bank`, { duration: 4000 })
-      } catch { /* silent */ }
+    const nav = h ? getEffectiveNAV(h) : null
+    try {
+      const res = await fetch(`/api/portfolio/reksadana?id=${id}${nav ? `&nav=${nav}` : ''}`, { method: 'DELETE' })
+      const json = await res.json()
+      if (!json.success) throw new Error(json.error)
+      if (json.payout > 0) toast.success(`💰 ${formatCurrency(json.payout)} masuk ke Bank`, { duration: 4000 })
+      // Sync wallet account balances so stored balance reflects the proceeds immediately
+      try { await fetch('/api/wallet-accounts/sync', { method: 'POST' }) } catch { /* silent */ }
+      window.dispatchEvent(new CustomEvent('fintrack:wallet-updated'))
+      toast.success('Reksadana dihapus'); refetch()
+    } catch {
+      toast.error('Gagal menghapus reksadana')
     }
-    await fetch(`/api/portfolio/reksadana?id=${id}`, { method: 'DELETE' })
-    // Sync wallet account balances so stored balance reflects the proceeds immediately
-    try { await fetch('/api/wallet-accounts/sync', { method: 'POST' }) } catch { /* silent */ }
-    window.dispatchEvent(new CustomEvent('fintrack:wallet-updated'))
-    toast.success('Reksadana dihapus'); refetch()
   }
 
   const handleDelete = (id: string) => {

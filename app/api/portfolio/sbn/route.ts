@@ -71,8 +71,16 @@ export async function PATCH(request: Request) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
   try {
-    const { id, ...updates } = await request.json()
+    const body = await request.json() as Record<string, unknown>
+    const id = typeof body.id === 'string' ? body.id : ''
     if (!id) return NextResponse.json({ success: false, error: 'id wajib diisi' }, { status: 400 })
+    if (body.status !== undefined && body.status !== 'active' && body.status !== 'matured')
+      return NextResponse.json({ success: false, error: 'Status tidak valid' }, { status: 400 })
+
+    // Whitelist mutable fields — never spread unknown keys into the holding.
+    const ALLOWED = ['seri', 'type', 'nominal', 'annualRate', 'taxRate', 'tenorMonths', 'startDate', 'notes', 'status'] as const
+    const updates: Record<string, unknown> = {}
+    for (const key of ALLOWED) if (body[key] !== undefined) updates[key] = body[key]
 
     // Recompute derived fields whenever a financial input changes, so
     // netReturn/totalFinal/maturityDate never drift from nominal/rate/tenor.
@@ -96,6 +104,22 @@ export async function PATCH(request: Request) {
     }
 
     await getAdminDatabase().ref(`users/${userId}/portfolio/sbn/${id}`).update({ ...updates, updatedAt: new Date().toISOString() })
+
+    // Marking a holding matured triggers the idempotent server payout right
+    // away — the browser no longer creates the income row itself.
+    if (updates.status === 'matured') {
+      try {
+        const db = getAdminDatabase()
+        const snap = await db.ref(`users/${userId}/portfolio/sbn/${id}`).get()
+        if (snap.exists()) {
+          const { payoutMaturedSBN } = await import('@/lib/notifications')
+          await payoutMaturedSBN(db, userId, id, snap.val() as SBNHolding)
+        }
+      } catch (payoutErr) {
+        console.warn('[PATCH /api/portfolio/sbn] payout deferred to cron:', payoutErr)
+      }
+    }
+
     return NextResponse.json({ success: true })
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })

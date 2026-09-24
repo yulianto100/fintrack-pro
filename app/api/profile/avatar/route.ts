@@ -36,6 +36,16 @@ function createAvatarImageUrl(version: number) {
   return `/api/profile/avatar?v=${version}`
 }
 
+// Verify actual file bytes — the client-supplied MIME type alone is spoofable
+// (an HTML/SVG payload labeled image/png would otherwise be stored & served).
+function detectImageType(buffer: Buffer): 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif' | null {
+  if (buffer.length >= 3 && buffer[0] === 0xFF && buffer[1] === 0xD8 && buffer[2] === 0xFF) return 'image/jpeg'
+  if (buffer.length >= 8 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4E && buffer[3] === 0x47) return 'image/png'
+  if (buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') return 'image/webp'
+  if (buffer.length >= 6 && buffer.toString('ascii', 0, 3) === 'GIF') return 'image/gif'
+  return null
+}
+
 async function getUserId(): Promise<string | null> {
   try {
     const session = await getServerSession(authOptions)
@@ -73,10 +83,15 @@ export async function POST(request: Request) {
     const profile = profileSnap.exists() ? profileSnap.val() : {}
     const previousAvatarPath = typeof profile?.avatarPath === 'string' ? profile.avatarPath : null
 
-    const extension = getExtension(upload.type)
+    const buffer = Buffer.from(await upload.arrayBuffer())
+    const detectedType = detectImageType(buffer)
+    if (!detectedType) {
+      return NextResponse.json({ success: false, error: 'File bukan gambar yang valid' }, { status: 400 })
+    }
+
+    const extension = getExtension(detectedType)
     const avatarPath = `users/${userId}/profile/avatar-${Date.now()}.${extension}`
     const downloadToken = randomUUID()
-    const buffer = Buffer.from(await upload.arrayBuffer())
 
     try {
       const bucket = getAdminStorageBucket()
@@ -158,6 +173,7 @@ export async function GET() {
       headers: {
         'Content-Type': avatarContentType,
         'Cache-Control': 'private, no-store, max-age=0',
+        'X-Content-Type-Options': 'nosniff',
       },
     })
   } catch (err) {

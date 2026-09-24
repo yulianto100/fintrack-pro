@@ -17,13 +17,19 @@ export function useAccounts() {
     data: wallets,
     loading: walletsLoading,
     refetch: refetchWallets,
-  } = useApiList<WalletAccount>('/api/wallet-accounts', { refreshMs: 10_000 })
+  } = useApiList<WalletAccount>('/api/wallet-accounts', {
+    refreshMs: 10_000,
+    refreshEvents: ['fintrack:wallet-updated'],
+  })
 
   const {
     data: cards,
     loading: cardsLoading,
     refetch: refetchCards,
-  } = useApiList<CreditCard>('/api/credit-cards', { refreshMs: 10_000 })
+  } = useApiList<CreditCard>('/api/credit-cards', {
+    refreshMs: 10_000,
+    refreshEvents: ['fintrack:wallet-updated'],
+  })
 
   const loading = walletsLoading || cardsLoading
 
@@ -55,6 +61,7 @@ export function useAccounts() {
       haptics.success()
       toast.success(data.type === 'bank' ? 'Rekening berhasil ditambahkan! 🏦' : 'E-Wallet berhasil ditambahkan! 💳')
       refetch()
+      window.dispatchEvent(new CustomEvent('fintrack:wallet-updated'))
       return json.data as WalletAccount
     },
     [refetch]
@@ -73,6 +80,7 @@ export function useAccounts() {
       haptics.success()
       toast.success('Kartu kredit berhasil ditambahkan! 💳')
       refetch()
+      window.dispatchEvent(new CustomEvent('fintrack:wallet-updated'))
       return json.data as CreditCard
     },
     [refetch]
@@ -90,6 +98,7 @@ export function useAccounts() {
       if (!json.success) throw new Error(json.error)
       toast.success('Saldo diperbarui! ✓')
       refetch()
+      window.dispatchEvent(new CustomEvent('fintrack:wallet-updated'))
     },
     [refetch]
   )
@@ -123,6 +132,8 @@ export function useAccounts() {
       if (!json.success) throw new Error(json.error)
       toast.success('Akun dihapus')
       refetch()
+      window.dispatchEvent(new CustomEvent('fintrack:wallet-updated'))
+      window.dispatchEvent(new CustomEvent('fintrack:transactions-updated'))
     },
     [refetch]
   )

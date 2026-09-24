@@ -1,11 +1,12 @@
 import { getAdminDatabase } from './firebase-admin'
 import { persistNotificationOnce } from './notifications-store'
 import { calculateWalletBalance, inferOpeningBalance } from './wallet-balance'
-import type { Deposit, Transaction, WalletType } from '@/types'
+import type { Deposit, SBNHolding, Transaction, WalletType } from '@/types'
 
 type UserData = {
   portfolio?: {
     deposits?: Record<string, Deposit>
+    sbn?: Record<string, SBNHolding>
   }
 }
 
@@ -139,6 +140,87 @@ export async function payoutMaturedDeposit(
   await db.ref().update(updates)
 }
 
+/**
+ * Server-side payout for a matured SBN holding. Idempotent via deterministic
+ * tx key `sbn_payout_<id>` + legacy detection of the browser-created row, so
+ * the PATCH route and the daily cron can never double-credit.
+ */
+export async function payoutMaturedSBN(
+  db: ReturnType<typeof getAdminDatabase>,
+  userId: string,
+  sbnId: string,
+  holding: SBNHolding,
+): Promise<void> {
+  const payout = Number(holding.totalFinal ?? (Number(holding.nominal || 0) + Number(holding.netReturn || 0)))
+  if (!Number.isFinite(payout) || payout <= 0) return
+
+  const txKey = `sbn_payout_${sbnId}`
+  const txRef = db.ref(`users/${userId}/transactions/${txKey}`)
+  const existing = await txRef.get()
+  if (existing.exists()) {
+    if (holding.status !== 'matured') {
+      await db.ref(`users/${userId}/portfolio/sbn/${sbnId}/status`).set('matured')
+    }
+    return
+  }
+
+  const txSnap = await db.ref(`users/${userId}/transactions`).get()
+  const allTxs: Transaction[] = txSnap.exists() ? Object.values(txSnap.val()) : []
+  const legacyPaid = allTxs.some(
+    (t) =>
+      t.type === 'income' &&
+      t.description === `SBN jatuh tempo: ${holding.seri}` &&
+      Math.abs(Number(t.amount || 0) - payout) < 1,
+  )
+  if (legacyPaid) {
+    if (holding.status !== 'matured') {
+      await db.ref(`users/${userId}/portfolio/sbn/${sbnId}/status`).set('matured')
+    }
+    return
+  }
+
+  let categoryId = 'sbn_payout'
+  let categoryName = 'Investasi'
+  let categoryIcon = '🏛️'
+  try {
+    const catSnap = await db.ref(`users/${userId}/categories`).get()
+    if (catSnap.exists()) {
+      const cats = Object.values(catSnap.val() as Record<string, { id?: string; name?: string; icon?: string; type?: string }>)
+      const inv = cats.find((c) => (c.name || '').toLowerCase() === 'investasi' && c.type === 'income')
+      if (inv?.id) {
+        categoryId = inv.id
+        categoryName = inv.name || 'Investasi'
+        categoryIcon = inv.icon || '🏛️'
+      }
+    }
+  } catch { /* category lookup is best-effort */ }
+
+  const now = new Date().toISOString()
+  const tx: Transaction = {
+    id: txKey,
+    userId,
+    type: 'income',
+    amount: payout,
+    categoryId,
+    categoryName,
+    categoryIcon,
+    description: `SBN jatuh tempo: ${holding.seri}`,
+    date: now.slice(0, 10),
+    wallet: 'bank',
+    tags: ['sbn_payout'],
+    createdAt: now,
+    updatedAt: now,
+  }
+
+  await db.ref().update({
+    [`users/${userId}/transactions/${txKey}`]: tx,
+    [`users/${userId}/portfolio/sbn/${sbnId}/status`]: 'matured',
+    [`users/${userId}/portfolio/sbn/${sbnId}/payoutTransactionId`]: txKey,
+    [`users/${userId}/portfolio/sbn/${sbnId}/maturedAt`]: now,
+    [`users/${userId}/portfolio/sbn/${sbnId}/updatedAt`]: now,
+  })
+}
+
 export async function checkDepositNotifications(): Promise<void> {
   const db = getAdminDatabase()
   const snapshot = await db.ref('users').get()
@@ -150,6 +232,23 @@ export async function checkDepositNotifications(): Promise<void> {
 
   for (const [userId, userData] of Object.entries(users)) {
     try {
+      // SBN matured repair — independent of deposits (runs even for users
+      // without any deposit) so payouts never depend on the browser.
+      const sbnHoldings = userData.portfolio?.sbn
+      if (sbnHoldings) {
+        for (const [sbnId, holding] of Object.entries(sbnHoldings)) {
+          try {
+            const maturity = new Date(holding.maturityDate)
+            if (Number.isNaN(maturity.getTime())) continue
+            if (holding.status === 'matured' || (holding.status === 'active' && maturity.getTime() <= Date.now())) {
+              await payoutMaturedSBN(db, userId, sbnId, holding)
+            }
+          } catch (err) {
+            console.warn(`[sbn check] user=${userId} sbn=${sbnId}`, err)
+          }
+        }
+      }
+
       const deposits = userData.portfolio?.deposits
       if (!deposits) continue
 

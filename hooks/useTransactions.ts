@@ -31,7 +31,10 @@ export function useTransactions() {
     return `/api/transactions?${p.toString()}`
   }, [filters])
 
-  const { data: transactions, loading, error, refetch } = useApiList<Transaction>(url, { refreshMs: 30000 })
+  const { data: transactions, loading, error, refetch } = useApiList<Transaction>(url, {
+    refreshMs: 30000,
+    refreshEvents: ['fintrack:transactions-updated'],
+  })
 
   const [searchQuery, setSearchQuery] = useState('')
   const [sortBy, setSortBy] = useState<TransactionSortBy>(getInitialSort)
@@ -111,6 +114,8 @@ export function useTransactions() {
       toast.success('Transaksi berhasil ditambahkan! ✓')
       refetch()
       syncWalletBalances()
+      window.dispatchEvent(new CustomEvent('fintrack:transactions-updated'))
+      window.dispatchEvent(new CustomEvent('fintrack:wallet-updated'))
       return json.data
     } catch (err) {
       haptics.error()
@@ -128,6 +133,8 @@ export function useTransactions() {
       toast.success('Transaksi dihapus')
       refetch()
       syncWalletBalances()
+      window.dispatchEvent(new CustomEvent('fintrack:transactions-updated'))
+      window.dispatchEvent(new CustomEvent('fintrack:wallet-updated'))
     } catch { toast.error('Gagal menghapus transaksi') }
   }, [refetch, syncWalletBalances])
 
@@ -143,6 +150,8 @@ export function useTransactions() {
       toast.success('Transaksi diperbarui! ✓')
       refetch()
       syncWalletBalances()
+      window.dispatchEvent(new CustomEvent('fintrack:transactions-updated'))
+      window.dispatchEvent(new CustomEvent('fintrack:wallet-updated'))
       return json.data
     } catch (err) {
       haptics.error()
