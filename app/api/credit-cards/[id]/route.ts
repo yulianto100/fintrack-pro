@@ -45,6 +45,15 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         }
         updates.limit = limit
       }
+      // Direct `used` write — needed by the account-restore flow and manual repair.
+      // Without this the PATCH silently ignored { used } and restored cards lost their debt.
+      if (body.used !== undefined) {
+        const used = Number(body.used)
+        if (!Number.isFinite(used) || used < 0) {
+          return NextResponse.json({ success: false, error: 'Nilai tagihan terpakai tidak valid' }, { status: 400 })
+        }
+        updates.used = used
+      }
       for (const field of ['billingDate', 'dueDate'] as const) {
         if (body[field] !== undefined) {
           const value = Number(body[field])

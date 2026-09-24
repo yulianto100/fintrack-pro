@@ -3,7 +3,8 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
-import type { Transaction } from '@/types'
+import { calculateWalletBalance } from '@/lib/wallet-balance'
+import type { Transaction, WalletType } from '@/types'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -15,6 +16,9 @@ async function getUserId(): Promise<string | null> {
 }
 
 // PATCH /api/wallet-accounts/[id]
+// Supports rename and/or balance repair. Setting a balance re-anchors
+// openingBalance so the computed balance (openingBalance + ledger delta)
+// equals the requested value — the stored `balance` field alone is derived.
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
@@ -22,18 +26,45 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   try {
     const { id } = await params
     const body   = await request.json()
-    const { name } = body
+    const { name, balance } = body
 
-    if (!name?.trim())
-      return NextResponse.json({ success: false, error: 'Nama akun wajib diisi' }, { status: 400 })
+    const hasName    = typeof name === 'string' && name.trim().length > 0
+    const hasBalance = balance !== undefined
+    if (!hasName && !hasBalance)
+      return NextResponse.json({ success: false, error: 'Nama akun atau saldo wajib diisi' }, { status: 400 })
 
     const db = getAdminDatabase()
-    await db.ref(`users/${userId}/walletAccounts/${id}`).update({
-      name:      name.trim(),
-      updatedAt: new Date().toISOString(),
-    })
+    const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!releaseLock) return NextResponse.json({ success: false, error: 'Akun sedang diproses' }, { status: 409 })
 
-    return NextResponse.json({ success: true })
+    try {
+      const updates: Record<string, unknown> = { updatedAt: new Date().toISOString() }
+      if (hasName) updates.name = name.trim()
+
+      if (hasBalance) {
+        const bal = Number(balance)
+        if (!Number.isFinite(bal) || bal < 0)
+          return NextResponse.json({ success: false, error: 'Saldo tidak valid' }, { status: 400 })
+
+        const [accSnap, txSnap] = await Promise.all([
+          db.ref(`users/${userId}/walletAccounts/${id}`).get(),
+          db.ref(`users/${userId}/transactions`).get(),
+        ])
+        if (!accSnap.exists())
+          return NextResponse.json({ success: false, error: 'Akun tidak ditemukan' }, { status: 404 })
+
+        const account = accSnap.val() as { type: WalletType }
+        const transactions: Transaction[] = txSnap.exists() ? Object.values(txSnap.val()) : []
+        const delta = calculateWalletBalance(transactions, account.type, id)
+        updates.openingBalance = bal - delta
+        updates.balance        = bal
+      }
+
+      await db.ref(`users/${userId}/walletAccounts/${id}`).update(updates)
+      return NextResponse.json({ success: true })
+    } finally {
+      await releaseLock().catch(() => {})
+    }
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
   }
