@@ -3,10 +3,10 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import type { RecurringFrequency } from '@/types'
+import { isValidDateKey } from '@/lib/utils'
 
 const FREQUENCIES = new Set<RecurringFrequency>(['daily', 'weekly', 'monthly'])
 const TYPES = new Set(['income', 'expense'])
-const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/
 
 // PATCH — toggle active or update
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -41,7 +41,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       updates.frequency = body.frequency
     }
     if (body.nextRunDate !== undefined) {
-      if (typeof body.nextRunDate !== 'string' || !DATE_KEY.test(body.nextRunDate))
+      if (!isValidDateKey(body.nextRunDate))
         return NextResponse.json({ success: false, error: 'Tanggal tidak valid' }, { status: 400 })
       updates.nextRunDate = body.nextRunDate
     }

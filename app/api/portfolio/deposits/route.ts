@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
-import { calculateDepositMaturity } from '@/lib/utils'
+import { calculateDepositMaturity, isValidDateKey } from '@/lib/utils'
 import type { Deposit } from '@/types'
 
 async function getUserId(): Promise<string | null> {
@@ -105,7 +105,10 @@ export async function PATCH(request: Request) {
     if (parsedNominal      !== undefined) updates.nominal      = parsedNominal
     if (parsedInterestRate !== undefined) updates.interestRate = parsedInterestRate
     if (parsedTenorMonths  !== undefined) updates.tenorMonths  = parsedTenorMonths
-    if (startDate          !== undefined) updates.startDate    = startDate
+    if (startDate          !== undefined) {
+      if (!isValidDateKey(startDate)) return NextResponse.json({ success: false, error: 'Tanggal mulai tidak valid' }, { status: 400 })
+      updates.startDate = startDate
+    }
 
     // Recalculate derived fields whenever any financial input changes
     const hasFinancialChange =

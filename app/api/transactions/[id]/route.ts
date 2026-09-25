@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth'
 import { getAdminDatabase, getAdminStorageBucket } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { Transaction } from '@/types'
+import { isValidDateKey } from '@/lib/utils'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -72,7 +73,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     }
     if (typeof body.categoryId === 'string') updatePayload.categoryId = body.categoryId
     if (typeof body.description === 'string') updatePayload.description = body.description
-    if (typeof body.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date)) updatePayload.date = body.date
+    if (body.date !== undefined) {
+      if (!isValidDateKey(body.date)) return NextResponse.json({ success: false, error: 'Tanggal tidak valid' }, { status: 400 })
+      updatePayload.date = body.date
+    }
     if (typeof body.wallet === 'string' && ['cash', 'bank', 'ewallet'].includes(body.wallet)) updatePayload.wallet = body.wallet
     if (typeof body.toWallet === 'string' && ['cash', 'bank', 'ewallet'].includes(body.toWallet)) updatePayload.toWallet = body.toWallet
     if (body.walletAccountId === null || typeof body.walletAccountId === 'string')

@@ -4,7 +4,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { calcSBN } from '@/lib/investment-calculator'
-import { addMonthsToDateKey } from '@/lib/utils'
+import { addMonthsToDateKey, isValidDateKey } from '@/lib/utils'
 import type { SBNHolding } from '@/types'
 
 async function getUserId(): Promise<string | null> {
@@ -113,7 +113,7 @@ export async function PATCH(request: Request) {
         const t = Number(updates.taxRate      ?? cur.taxRate)
         const m = Number(updates.tenorMonths  ?? cur.tenorMonths)
         const s = String(updates.startDate    ?? cur.startDate)
-        if (![n, r, t, m].every(Number.isFinite) || m <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(s))
+        if (![n, r, t, m].every(Number.isFinite) || m <= 0 || !isValidDateKey(s))
           return NextResponse.json({ success: false, error: 'Nilai tidak valid' }, { status: 400 })
         const { grossReturn, taxAmount, netReturn, totalFinal } = calcSBN(n, r, m, t)
         Object.assign(updates, { grossReturn, taxAmount, netReturn, totalFinal, maturityDate: addMonthsToDateKey(s, m) })

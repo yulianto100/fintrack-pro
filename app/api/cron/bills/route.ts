@@ -2,12 +2,13 @@ import { NextResponse } from 'next/server'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { persistNotificationOnce } from '@/lib/notifications-store'
 import type { Bill } from '@/types'
+import { isValidDateKey } from '@/lib/utils'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 function parseDateKey(date: string): Date | null {
-  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null
+  if (!isValidDateKey(date)) return null
   const [year, month, day] = date.split('-').map(Number)
   const parsed = new Date(year, month - 1, day)
   if (parsed.getFullYear() !== year || parsed.getMonth() !== month - 1 || parsed.getDate() !== day) return null

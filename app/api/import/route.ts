@@ -6,6 +6,7 @@ import { getAdminDatabase } from '@/lib/firebase-admin'
 import { smartCategorize } from '@/lib/csv-parser'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { Transaction, ImportLog } from '@/types'
+import { isValidDateKey } from '@/lib/utils'
 
 // Deterministic per-row fingerprint: re-importing the same CSV is a no-op
 // instead of duplicating every transaction.
@@ -75,7 +76,7 @@ export async function POST(request: Request) {
     const fingerprintUpdates: Record<string, string> = {}
 
     for (const row of rows) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(row.date || '') || !Number.isFinite(Number(row.amount)) || Number(row.amount) === 0) { skipped++; continue }
+      if (!isValidDateKey(row.date) || !Number.isFinite(Number(row.amount)) || Number(row.amount) === 0) { skipped++; continue }
       if (row.wallet && !['cash', 'bank', 'ewallet'].includes(row.wallet)) { skipped++; continue }
 
       const amount = Math.abs(row.amount)

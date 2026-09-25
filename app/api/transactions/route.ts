@@ -8,6 +8,7 @@ import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balan
 import { isExpenseForSummary } from '@/lib/transaction-rules'
 import { persistNotificationOnce } from '@/lib/notifications-store'
 import type { BudgetCategory, Transaction } from '@/types'
+import { isValidDateKey } from '@/lib/utils'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -138,7 +139,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'Tipe transaksi tidak valid' }, { status: 400 })
     if (!Number.isFinite(amt) || amt <= 0)
       return NextResponse.json({ success: false, error: 'Jumlah tidak valid' }, { status: 400 })
-    if (!date || typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date))
+    if (!isValidDateKey(date))
       return NextResponse.json({ success: false, error: 'Tanggal tidak valid' }, { status: 400 })
     if (!wallet && !isCreditCardExpense)
       return NextResponse.json({ success: false, error: 'Wallet wajib dipilih' }, { status: 400 })
@@ -337,7 +338,7 @@ export async function PUT(request: Request) {
         errors.push(`row ${idx}: type tidak valid`)
         return
       }
-      if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      if (!isValidDateKey(date)) {
         errors.push(`row ${idx}: date tidak valid`)
         return
       }

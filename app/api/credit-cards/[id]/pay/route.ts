@@ -6,6 +6,7 @@ import { getAdminDatabase } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
 import type { CreditCard, Transaction, WalletType } from '@/types'
+import { isValidDateKey } from '@/lib/utils'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -40,7 +41,7 @@ export async function POST(
     const amt = Number(amount)
     if (!Number.isFinite(amt) || amt <= 0)
       return NextResponse.json({ success: false, error: 'Jumlah pembayaran tidak valid' }, { status: 400 })
-    if (date !== undefined && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)))
+    if (date !== undefined && !isValidDateKey(date))
       return NextResponse.json({ success: false, error: 'Tanggal tidak valid' }, { status: 400 })
 
     const db      = getAdminDatabase()
