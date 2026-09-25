@@ -66,14 +66,20 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json()
-    const { categoryId, categoryName, categoryIcon, categoryColor, limitAmount, month } = body
+    const { categoryId, categoryName, categoryIcon, categoryColor, month } = body
+    // `!limitAmount` passed the string '0' (truthy) — validate numerically.
+    const limitAmount = Number(body.limitAmount)
 
-    if (!categoryId || !limitAmount || !month)
-      return NextResponse.json({ success: false, error: 'categoryId, limitAmount, month required' }, { status: 400 })
+    if (typeof categoryId !== 'string' || !categoryId) return NextResponse.json({ success: false, error: 'Kategori wajib dipilih' }, { status: 400 })
+    if (typeof month !== 'string' || !/^\d{4}-\d{2}$/.test(month)) return NextResponse.json({ success: false, error: 'Bulan tidak valid' }, { status: 400 })
+    if (!Number.isFinite(limitAmount) || limitAmount <= 0)
+      return NextResponse.json({ success: false, error: 'Limit budget tidak valid' }, { status: 400 })
 
     const db = getAdminDatabase()
 
-    // Check if budget for this category+month already exists → update it
+    // One budget per (category, month) — the lookup catches legacy random-key
+    // entries; new entries use the deterministic key so a double-submit can
+    // never create two budgets for the same category+month.
     const existingSnap = await db.ref(`users/${userId}/budgets`).get()
     if (existingSnap.exists()) {
       const budgets: Record<string, BudgetCategory> = existingSnap.val()
@@ -89,14 +95,13 @@ export async function POST(request: Request) {
       }
     }
 
-    const ref  = db.ref(`users/${userId}/budgets`)
-    const nref = ref.push()
+    const budgetKey = `${month}_${categoryId}`
     const now  = new Date().toISOString()
     const budget: BudgetCategory = {
-      id: nref.key!, userId, categoryId, categoryName, categoryIcon, categoryColor,
+      id: budgetKey, userId, categoryId, categoryName, categoryIcon, categoryColor,
       limitAmount, month, createdAt: now, updatedAt: now,
     }
-    await nref.set(budget)
+    await db.ref(`users/${userId}/budgets/${budgetKey}`).set(budget)
     return NextResponse.json({ success: true, data: budget }, { status: 201 })
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })

@@ -42,8 +42,20 @@ export async function POST(request: Request) {
     const { name, icon, type, color } = await request.json()
     if (!name || !type) return NextResponse.json({ success: false, error: 'name dan type wajib diisi' }, { status: 400 })
 
-    const db     = getAdminDatabase()
-    const ref    = db.ref(`users/${userId}/categories`)
+    const db  = getAdminDatabase()
+    const ref = db.ref(`users/${userId}/categories`)
+
+    // Client-side "get or create" helpers (invest flows) race each other —
+    // without this check a double-tap creates two categories with the same
+    // name, splitting the summary across both. Same name+type = return the
+    // existing row instead of pushing a duplicate.
+    const snap = await ref.get()
+    if (snap.exists()) {
+      const existing = Object.values(snap.val() as Record<string, Category>)
+        .find((c) => c.type === type && (c.name || '').toLowerCase() === String(name).toLowerCase())
+      if (existing) return NextResponse.json({ success: true, data: existing }, { status: 201 })
+    }
+
     const newRef = ref.push()
     const cat: Category = {
       id: newRef.key!, name, icon: icon || '📋', type, color: color || '#22C55E',

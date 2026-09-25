@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
@@ -70,6 +71,12 @@ export async function POST(request: Request) {
     const loanDate = body.loanDate || todayIso()
     const wallet = body.wallet || 'cash'
     const walletAccountId = body.walletAccountId || ''
+    const requestId = body.requestId
+
+    // Idempotency: a timeout retry with the same requestId must not record a
+    // second loan (and a second wallet outflow).
+    if (requestId !== undefined && (typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId)))
+      return NextResponse.json({ success: false, error: 'Request tidak valid' }, { status: 400 })
 
     if (!personName) return NextResponse.json({ success: false, error: 'Nama peminjam wajib diisi' }, { status: 400 })
     if (!Number.isFinite(principalAmount) || principalAmount <= 0) return NextResponse.json({ success: false, error: 'Nominal tidak valid' }, { status: 400 })
@@ -102,8 +109,21 @@ export async function POST(request: Request) {
     }
 
     const now = new Date().toISOString()
-    const loanRef = db.ref(`users/${userId}/loans`).push()
-    const txRef = db.ref(`users/${userId}/transactions`).push()
+    // Deterministic keys when the client supplies a requestId (replay-safe).
+    const loanHash = requestId
+      ? createHash('sha256').update(`${userId}\0loan\0${requestId}`).digest('hex').slice(0, 40)
+      : null
+    if (loanHash) {
+      const priorSnap = await db.ref(`users/${userId}/loans/${loanHash}`).get()
+      if (priorSnap.exists())
+        return NextResponse.json({ success: true, data: priorSnap.val() }, { status: 201 })
+    }
+    const loanRef = loanHash
+      ? { key: loanHash }
+      : db.ref(`users/${userId}/loans`).push()
+    const txRef = loanHash
+      ? { key: `${loanHash}_tx` }
+      : db.ref(`users/${userId}/transactions`).push()
 
     const loan: Loan = {
       id: loanRef.key!,

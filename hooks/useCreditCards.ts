@@ -66,11 +66,12 @@ export function useCreditCards() {
     amount: number
     date: string
     notes?: string
+    // Idempotency key — the CALLER owns it so a retry of the same intent
+    // replays the same id. Falls back to a fresh one when omitted.
+    requestId?: string
   }) => {
     try {
-      // One requestId per payment intent — a retry after a timeout replays
-      // the same id, so the server can dedupe instead of double-charging.
-      const requestId = crypto.randomUUID()
+      const requestId = params.requestId || crypto.randomUUID()
       const res = await fetch(`/api/credit-cards/${params.creditCardId}/pay`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

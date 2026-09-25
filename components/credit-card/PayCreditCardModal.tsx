@@ -1,6 +1,6 @@
 'use client'
 
-import { useState }   from 'react'
+import { useRef, useState }   from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { X, CreditCard } from 'lucide-react'
 import { useCreditCards } from '@/hooks/useCreditCards'
@@ -37,6 +37,9 @@ export function PayCreditCardModal({ card, defaultAmount, onClose, onSuccess }: 
   const [notes,           setNotes          ] = useState('')
   const [saving,          setSaving         ] = useState(false)
   const [walletAccountId, setWalletAccountId] = useState<string>('')
+  // One idempotency key per payment intent (modal lifetime). A retry after a
+  // timeout replays THIS id — the server dedupes instead of charging twice.
+  const requestIdRef = useRef<string>(crypto.randomUUID())
 
   const { data: walletAccounts } = useApiList<WalletAccount>('/api/wallet-accounts')
   const bankAccounts    = walletAccounts.filter(a => a.type === 'bank')
@@ -69,6 +72,7 @@ export function PayCreditCardModal({ card, defaultAmount, onClose, onSuccess }: 
         amount:          amt,
         date,
         notes: notes || undefined,
+        requestId:       requestIdRef.current,
       })
       onSuccess?.()
       handleClose()

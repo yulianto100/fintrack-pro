@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { HandCoins, Plus, Search, CalendarClock, CheckCircle2, AlertTriangle, X, Wallet, ReceiptText } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -50,7 +50,16 @@ export default function PiutangPage() {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | 'active' | 'paid' | 'overdue'>('active')
   const [showAdd, setShowAdd] = useState(false)
+  // Fresh idempotency key per add intent — set when the add modal opens.
+  const addRequestIdRef = useRef<string>(crypto.randomUUID())
   const [payLoan, setPayLoan] = useState<Loan | null>(null)
+  // Fresh idempotency key per payment intent — set when the pay modal opens.
+  const payRequestIdRef = useRef<string>(crypto.randomUUID())
+  const openPayModal = (loan: Loan) => {
+    payRequestIdRef.current = crypto.randomUUID()
+    setPayLoan(loan)
+    setPayForm((p) => ({ ...p, amount: String(loan.remainingAmount) }))
+  }
   const [detailLoan, setDetailLoan] = useState<Loan | null>(null)
   const [payments, setPayments] = useState<LoanPayment[]>([])
   const [saving, setSaving] = useState(false)
@@ -75,7 +84,8 @@ export default function PiutangPage() {
     if (!loanForm.personName.trim() || !loanForm.principalAmount) { toast.error('Nama dan nominal wajib diisi'); return }
     setSaving(true)
     try {
-      const res = await fetch('/api/loans', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...loanForm, principalAmount: Number(loanForm.principalAmount) }) })
+      // Retries of the same intent replay the same id (no double loan).
+      const res = await fetch('/api/loans', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...loanForm, principalAmount: Number(loanForm.principalAmount), requestId: addRequestIdRef.current }) })
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
       haptics.success(); toast.success('Piutang ditambahkan')
@@ -89,9 +99,10 @@ export default function PiutangPage() {
     if (!payLoan || !payForm.amount) return
     setSaving(true)
     try {
-      // One requestId per payment intent — retries after a timeout replay
-      // the same id and the server dedupes instead of double-crediting.
-      const requestId = crypto.randomUUID()
+      // The idempotency key lives in a ref keyed to the open modal — a retry
+      // of the same intent replays it; a NEW intent (modal reopened) gets a
+      // fresh id via openPayModal().
+      const requestId = payRequestIdRef.current
       const res = await fetch(`/api/loans/${payLoan.id}/payments`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payForm, amount: Number(payForm.amount), requestId }) })
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
@@ -117,7 +128,7 @@ export default function PiutangPage() {
           <h1 className="text-2xl font-display font-bold" style={{ color: 'var(--text-primary)' }}>Piutang</h1>
           <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>Catat pinjaman keluar, cicilan, sisa, jatuh tempo.</p>
         </div>
-        <button onClick={() => setShowAdd(true)} className="h-11 px-4 rounded-2xl flex items-center gap-2 font-semibold text-sm" style={{ background: 'var(--accent)', color: '#05130B' }}>
+        <button onClick={() => { addRequestIdRef.current = crypto.randomUUID(); setShowAdd(true) }} className="h-11 px-4 rounded-2xl flex items-center gap-2 font-semibold text-sm" style={{ background: 'var(--accent)', color: '#05130B' }}>
           <Plus size={18} /> Baru
         </button>
       </div>
@@ -173,7 +184,7 @@ export default function PiutangPage() {
               <div className="h-2 rounded-full mt-3 overflow-hidden" style={{ background: 'var(--surface-3)' }}><div className="h-full rounded-full" style={{ width: `${pct}%`, background: 'var(--accent)' }} /></div>
               <div className="grid grid-cols-2 gap-2 mt-4">
                 <button onClick={() => openDetail(loan)} className="rounded-2xl py-2 text-sm font-semibold" style={{ background: 'var(--surface-2)', color: 'var(--text-primary)' }}>Detail</button>
-                <button disabled={loan.remainingAmount <= 0 || loan.status === 'written_off'} onClick={() => { setPayLoan(loan); setPayForm((p) => ({ ...p, amount: String(loan.remainingAmount) })) }} className="rounded-2xl py-2 text-sm font-semibold disabled:opacity-45" style={{ background: 'var(--accent)', color: '#05130B' }}>Catat Bayar</button>
+                <button disabled={loan.remainingAmount <= 0 || loan.status === 'written_off'} onClick={() => openPayModal(loan)} className="rounded-2xl py-2 text-sm font-semibold disabled:opacity-45" style={{ background: 'var(--accent)', color: '#05130B' }}>Catat Bayar</button>
               </div>
             </motion.div>
           )

@@ -59,12 +59,32 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
     const resolvedType = isCreditCardEdit ? 'credit_expense' : (body.type || original.type)
 
-    // ── Build update payload ──────────────────────────────────────────────────
-    const updatePayload: Record<string, unknown> = {
-      ...body,
-      type: resolvedType,
-      updatedAt: new Date().toISOString(),
+    // ── Build update payload (whitelisted) ────────────────────────────────────
+    // A raw `{ ...body }` spread lets a client rewrite userId, id, or
+    // isExternalTransfer (which bypasses the transfer-immutability guard
+    // below on a later request). Only known mutable fields pass.
+    const updatePayload: Record<string, unknown> = { type: resolvedType, updatedAt: new Date().toISOString() }
+    if (body.amount !== undefined) {
+      const n = Number(body.amount)
+      if (!Number.isFinite(n) || n <= 0)
+        return NextResponse.json({ success: false, error: 'Jumlah tidak valid' }, { status: 400 })
+      updatePayload.amount = n
     }
+    if (typeof body.categoryId === 'string') updatePayload.categoryId = body.categoryId
+    if (typeof body.description === 'string') updatePayload.description = body.description
+    if (typeof body.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date)) updatePayload.date = body.date
+    if (typeof body.wallet === 'string' && ['cash', 'bank', 'ewallet'].includes(body.wallet)) updatePayload.wallet = body.wallet
+    if (typeof body.toWallet === 'string' && ['cash', 'bank', 'ewallet'].includes(body.toWallet)) updatePayload.toWallet = body.toWallet
+    if (body.walletAccountId === null || typeof body.walletAccountId === 'string')
+      updatePayload.walletAccountId = body.walletAccountId
+    if (body.toWalletAccountId === null || typeof body.toWalletAccountId === 'string')
+      updatePayload.toWalletAccountId = body.toWalletAccountId
+    if (body.paymentMethod === 'wallet' || body.paymentMethod === 'credit_card')
+      updatePayload.paymentMethod = body.paymentMethod
+    if (body.creditCardId === null || typeof body.creditCardId === 'string')
+      updatePayload.creditCardId = body.creditCardId
+    if (typeof body.creditCardName === 'string') updatePayload.creditCardName = body.creditCardName
+    if (Array.isArray(body.tags)) updatePayload.tags = body.tags.filter((t: unknown) => typeof t === 'string')
 
     // Resolve categoryName & categoryIcon when categoryId changes
     if (body.categoryId && body.categoryId !== 'transfer') {
