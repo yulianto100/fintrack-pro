@@ -1,6 +1,7 @@
 import { getAdminDatabase } from './firebase-admin'
 import { persistNotificationOnce } from './notifications-store'
 import { calculateWalletBalance, inferOpeningBalance } from './wallet-balance'
+import { acquireFinancialLocks } from './financial-lock'
 import type { Deposit, SBNHolding, Transaction, WalletType } from '@/types'
 
 type UserData = {
@@ -49,6 +50,14 @@ export async function payoutMaturedDeposit(
   )
   if (!Number.isFinite(payout) || payout <= 0) return
 
+  // Serialize with every other money mutation on this account: the
+  // check-then-act below is not atomic, so a cron run and a PATCH matured
+  // could both read the tx list before the other's write landed and each
+  // credit the wallet balance again. Callers hold no lock, so taking
+  // 'ledger' here cannot deadlock.
+  const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
+  if (!releaseLock) return
+  try {
   const txKey = `deposit_payout_${depositId}`
   const txRef = db.ref(`users/${userId}/transactions/${txKey}`)
   const existing = await txRef.get()
@@ -138,6 +147,9 @@ export async function payoutMaturedDeposit(
   }
 
   await db.ref().update(updates)
+  } finally {
+    await releaseLock().catch(() => {})
+  }
 }
 
 /**
@@ -154,6 +166,11 @@ export async function payoutMaturedSBN(
   const payout = Number(holding.totalFinal ?? (Number(holding.nominal || 0) + Number(holding.netReturn || 0)))
   if (!Number.isFinite(payout) || payout <= 0) return
 
+  // Same check-then-act guard as the deposit payout: one atomic section per
+  // account so the daily cron and the PATCH route can never both credit.
+  const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
+  if (!releaseLock) return
+  try {
   const txKey = `sbn_payout_${sbnId}`
   const txRef = db.ref(`users/${userId}/transactions/${txKey}`)
   const existing = await txRef.get()
@@ -219,6 +236,9 @@ export async function payoutMaturedSBN(
     [`users/${userId}/portfolio/sbn/${sbnId}/maturedAt`]: now,
     [`users/${userId}/portfolio/sbn/${sbnId}/updatedAt`]: now,
   })
+  } finally {
+    await releaseLock().catch(() => {})
+  }
 }
 
 /**

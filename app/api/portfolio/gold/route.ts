@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calcGoldSellProfit } from '@/lib/investment-calculator'
 import { creditInvestmentSale } from '@/lib/notifications'
 import type { GoldHolding, WalletType } from '@/types'
@@ -100,7 +101,7 @@ export async function PATCH(request: Request) {
     // in the same atomic write as the holding update — the browser must never
     // be the one creating the income row (silent failure lost the money).
     if (action === 'sell') {
-      const { sellGrams, sellPrice, targetWallet, targetWalletAccountId } = body
+      const { sellGrams, sellPrice, targetWallet, targetWalletAccountId, requestId } = body
       if (!sellGrams || !sellPrice)
         return NextResponse.json({ success: false, error: 'sellGrams dan sellPrice wajib diisi' }, { status: 400 })
 
@@ -108,6 +109,23 @@ export async function PATCH(request: Request) {
       if (!Number.isFinite(parsedSellPrice) || parsedSellPrice <= 0)
         return NextResponse.json({ success: false, error: 'Harga jual tidak valid' }, { status: 400 })
 
+      // Serialize sells on this account and replay-protect the whole mutation:
+      // a retried request must not decrement the holding twice.
+      const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
+      if (!releaseLock) return NextResponse.json({ success: false, error: 'Sedang diproses, coba lagi sebentar' }, { status: 409 })
+      try {
+      // Deterministic per intent — a timeout retry reuses the same key and
+      // hits the replay branch below instead of selling twice.
+      const saleKey = requestId
+        ? `gold_sale_${id}_${createHash('sha256').update(`${userId}\0${requestId}`).digest('hex').slice(0, 24)}`
+        : `gold_sale_${id}_${Date.now()}`
+      const priorSale = await db.ref(`users/${userId}/transactions/${saleKey}`).get()
+      if (priorSale.exists()) {
+        return NextResponse.json({
+          success: true, replayed: true, deleted: false, realizedProfit: 0,
+          proceeds: Number(priorSale.val()?.amount) || 0, transactionId: saleKey,
+        })
+      }
       const snap = await holdRef.get()
       if (!snap.exists()) return NextResponse.json({ success: false, error: 'Holding tidak ditemukan' }, { status: 404 })
 
@@ -127,7 +145,6 @@ export async function PATCH(request: Request) {
 
       const remainingGrams = holding.grams - gramsToSell
       const cumulativeProfit = (holding.realizedProfit || 0) + realizedProfit
-      const saleKey = `gold_sale_${id}_${Date.now()}`
       const wallet = (['cash', 'bank', 'ewallet'].includes(targetWallet) ? targetWallet : 'bank') as WalletType
       const proceeds = gramsToSell * parsedSellPrice
 
@@ -155,6 +172,9 @@ export async function PATCH(request: Request) {
         ...(remainingGrams > 0.0001 && { remainingGrams }),
         proceeds, transactionId: saleKey,
       })
+      } finally {
+        await releaseLock().catch(() => {})
+      }
     }
 
     // ── Generic update (whitelisted — grams/buyPrice/buyDate/notes/goldType/source) ──

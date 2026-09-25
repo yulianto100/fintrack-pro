@@ -86,10 +86,22 @@ export async function PATCH(request: Request) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
   try {
-    const { id, nominal, interestRate, tenorMonths, startDate, ...rest } = await request.json()
+    const body = await request.json()
+    const id = typeof body.id === 'string' ? body.id : ''
     if (!id) return NextResponse.json({ success: false, error: 'id wajib diisi' }, { status: 400 })
+    const { nominal, interestRate, tenorMonths, startDate } = body
 
-    const updates: Record<string, unknown> = { ...rest, updatedAt: new Date().toISOString() }
+    // Whitelist mutable fields — never spread unknown keys into the holding.
+    // A raw spread let a crafted body overwrite finalValue / netFinalValue /
+    // maturityDate / payoutTransactionId, all of which drive the payout amount.
+    const updates: Record<string, unknown> = { updatedAt: new Date().toISOString() }
+    if (typeof body.bankName === 'string' && body.bankName.trim()) updates.bankName = body.bankName.trim()
+    if (typeof body.notes === 'string') updates.notes = body.notes
+    if (body.status !== undefined) {
+      if (body.status !== 'active' && body.status !== 'matured')
+        return NextResponse.json({ success: false, error: 'Status tidak valid' }, { status: 400 })
+      updates.status = body.status
+    }
 
     // Always parse numeric fields as numbers to prevent string concatenation bugs
     const parsedNominal      = nominal      !== undefined ? parseFloat(nominal)      : undefined

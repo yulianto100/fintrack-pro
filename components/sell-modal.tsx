@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { X, TrendingUp, TrendingDown, AlertCircle, Wallet, CheckCircle2, Plus } from 'lucide-react'
 import { formatCurrency, formatNumber } from '@/lib/utils'
@@ -162,6 +162,10 @@ export function SahamSellModal({ holding, currentPrice, onClose, onSuccess }: Sa
   const [newWalletName,         setNewWalletName        ] = useState('')
   const [walletAccounts,        setWalletAccounts       ] = useState<WalletAccount[]>([])
 
+  // Intent-scoped idempotency key — a retry of the same sell replays it
+  // server-side; a fresh intent (new modal mount / after success) gets a new id.
+  const sellRequestIdRef = useRef(crypto.randomUUID())
+
   useEffect(() => {
     fetch('/api/wallet-accounts').then(r => r.json())
       .then(j => { if (j.success) setWalletAccounts(j.data || []) }).catch(() => {})
@@ -197,12 +201,13 @@ export function SahamSellModal({ holding, currentPrice, onClose, onSuccess }: Sa
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: holding.id, action: 'sell', sellLots: lots, sellPrice: price,
-          targetWallet,
+          targetWallet, requestId: sellRequestIdRef.current,
           ...(resolvedAccountId && { targetWalletAccountId: resolvedAccountId }),
         }),
       })
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
+      sellRequestIdRef.current = crypto.randomUUID()
 
       const profit        = json.realizedProfit as number
       const totalProceeds = (json.proceeds as number) ?? lots * 100 * price
@@ -323,6 +328,10 @@ export function EmasSellModal({ holding, currentSellPrice, sourceLabel, onClose,
   const [newWalletName,         setNewWalletName        ] = useState('')
   const [walletAccounts,        setWalletAccounts       ] = useState<WalletAccount[]>([])
 
+  // Intent-scoped idempotency key — a retry of the same sell replays it
+  // server-side; a fresh intent (new modal mount / after success) gets a new id.
+  const sellRequestIdRef = useRef(crypto.randomUUID())
+
   useEffect(() => {
     fetch('/api/wallet-accounts').then(r => r.json())
       .then(j => { if (j.success) setWalletAccounts(j.data || []) }).catch(() => {})
@@ -358,7 +367,7 @@ export function EmasSellModal({ holding, currentSellPrice, sourceLabel, onClose,
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: holding.id, action: 'sell', sellGrams: grams, sellPrice: price,
-          targetWallet,
+          targetWallet, requestId: sellRequestIdRef.current,
           ...(resolvedAccountId && { targetWalletAccountId: resolvedAccountId }),
         }),
       })
