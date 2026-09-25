@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect } from 'react'
+import Link from 'next/link'
 
 // Route-level error boundary — without this a render error blanked the whole
 // app (no app/error.tsx existed at all).
@@ -31,13 +32,13 @@ export default function Error({
           >
             Coba lagi
           </button>
-          <a
+          <Link
             href="/"
             className="px-4 py-2 rounded-xl text-sm font-semibold"
             style={{ background: 'rgba(62,207,142,0.12)', color: '#3ECF8E' }}
           >
             Ke Dashboard
-          </a>
+          </Link>
         </div>
       </div>
     </div>
