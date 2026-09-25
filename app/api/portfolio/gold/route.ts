@@ -143,9 +143,25 @@ export async function PATCH(request: Request) {
       })
     }
 
-    // ── Generic update ──
-    const { action: _a, id: _id, ...updates } = body
-    await holdRef.update({ ...updates, updatedAt: new Date().toISOString() })
+    // ── Generic update (whitelisted — grams/buyPrice/buyDate/notes/goldType/source) ──
+    const allowed: Record<string, unknown> = {}
+    if (body.grams !== undefined) {
+      const n = Number(body.grams)
+      if (!Number.isFinite(n) || n <= 0) return NextResponse.json({ success: false, error: 'Jumlah gram tidak valid' }, { status: 400 })
+      allowed.grams = n
+    }
+    if (body.buyPrice !== undefined && body.buyPrice !== null) {
+      const n = Number(body.buyPrice)
+      if (!Number.isFinite(n) || n < 0) return NextResponse.json({ success: false, error: 'Harga beli tidak valid' }, { status: 400 })
+      allowed.buyPrice = n
+    }
+    if (typeof body.buyDate === 'string') allowed.buyDate = body.buyDate
+    if (typeof body.notes === 'string') allowed.notes = body.notes
+    if (typeof body.goldType === 'string') allowed.goldType = body.goldType
+    if (typeof body.source === 'string') allowed.source = body.source
+    if (Object.keys(allowed).length === 0)
+      return NextResponse.json({ success: false, error: 'Tidak ada perubahan valid' }, { status: 400 })
+    await holdRef.update({ ...allowed, updatedAt: new Date().toISOString() })
     return NextResponse.json({ success: true })
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })

@@ -1,3 +1,4 @@
+import { createHash }      from 'node:crypto'
 import { NextResponse }    from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions }      from '@/lib/auth'
@@ -27,7 +28,12 @@ export async function POST(
 
   try {
     const body = await req.json()
-    const { walletType, walletAccountId, amount, date, notes } = body
+    const { walletType, walletAccountId, amount, date, notes, requestId } = body
+
+    // Idempotency: the client sends one requestId per payment intent — a
+    // timeout retry with the same id must not charge the card twice.
+    if (requestId !== undefined && (typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId)))
+      return NextResponse.json({ success: false, error: 'Request pembayaran tidak valid' }, { status: 400 })
 
     if (!['cash', 'bank', 'ewallet'].includes(walletType))
       return NextResponse.json({ success: false, error: 'Sumber dompet tidak valid' }, { status: 400 })
@@ -66,6 +72,16 @@ export async function POST(
     if (walletAccountId && (!accountSnap?.exists() || accountSnap.val()?.type !== walletType))
       return NextResponse.json({ success: false, error: 'Akun sumber tidak valid' }, { status: 400 })
 
+    // Already processed? (same requestId replayed) — return the stored result.
+    const payKey = requestId
+      ? `ccpay_${createHash('sha256').update(`${userId}\0${(await params).id}\0${requestId}`).digest('hex').slice(0, 40)}`
+      : null
+    if (payKey) {
+      const prior = await db.ref(`users/${userId}/transactions/${payKey}`).get()
+      if (prior.exists())
+        return NextResponse.json({ success: true, data: { transaction: prior.val() } }, { status: 201 })
+    }
+
     // ── Validations ────────────────────────────────────────────────────────
     if (card.used <= 0)
       return NextResponse.json({ success: false, error: 'Tidak ada tagihan yang perlu dibayar' }, { status: 400 })
@@ -94,7 +110,7 @@ export async function POST(
     // Record as a transfer transaction (reduces wallet balance, NOT counted as expense)
     //    type='transfer' without toWallet → real cash outflow to credit card company
     const txRef  = db.ref(`users/${userId}/transactions`)
-    const newRef = txRef.push()
+    const newRef = payKey ? { key: payKey } : txRef.push()
     const now = new Date().toISOString()
     const payTx: Transaction = {
       id:          newRef.key!,

@@ -16,24 +16,32 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
   try {
-    const body = await request.json()
+    const body = await request.json() as Record<string, unknown>
     const db   = getAdminDatabase()
     const catId = (await params).id
 
-    // Update the category itself
-    await db.ref(`users/${userId}/categories/${catId}`).update({ ...body, updatedAt: new Date().toISOString() })
+    // Whitelist mutable fields — type is NOT mutable (transactions reference
+    // it for summary math); id/userId/createdAt are server-owned.
+    const updates: Record<string, unknown> = {}
+    if (typeof body.name === 'string' && body.name.trim()) updates.name = body.name.trim()
+    if (typeof body.icon === 'string') updates.icon = body.icon
+    if (typeof body.color === 'string') updates.color = body.color
+    if (Object.keys(updates).length === 0)
+      return NextResponse.json({ success: false, error: 'Tidak ada perubahan valid' }, { status: 400 })
+
+    await db.ref(`users/${userId}/categories/${catId}`).update({ ...updates, updatedAt: new Date().toISOString() })
 
     // If name or icon changed, cascade-update all transactions using this category
-    const nameChanged = 'name' in body
-    const iconChanged = 'icon' in body
+    const nameChanged = updates.name !== undefined
+    const iconChanged = updates.icon !== undefined
     if (nameChanged || iconChanged) {
       const txSnap = await db.ref(`users/${userId}/transactions`).get()
       if (txSnap.exists()) {
         const updates: Record<string, unknown> = {}
         txSnap.forEach((child) => {
           if (child.val()?.categoryId === catId) {
-            if (nameChanged) updates[`users/${userId}/transactions/${child.key}/categoryName`] = body.name
-            if (iconChanged) updates[`users/${userId}/transactions/${child.key}/categoryIcon`] = body.icon
+            if (nameChanged) updates[`users/${userId}/transactions/${child.key}/categoryName`] = updates.name
+            if (iconChanged) updates[`users/${userId}/transactions/${child.key}/categoryIcon`] = updates.icon
             updates[`users/${userId}/transactions/${child.key}/updatedAt`] = new Date().toISOString()
           }
         })

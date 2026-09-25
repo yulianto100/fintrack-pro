@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
@@ -52,6 +53,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const paymentDate = body.paymentDate || todayIso()
     const wallet = body.wallet || 'cash'
     const walletAccountId = body.walletAccountId || ''
+    const requestId = body.requestId
+
+    // Idempotency: one requestId per payment intent — a timeout retry with
+    // the same id must not record (and credit) the payment twice.
+    if (requestId !== undefined && (typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId)))
+      return NextResponse.json({ success: false, error: 'Request pembayaran tidak valid' }, { status: 400 })
 
     if (!Number.isFinite(amount) || amount <= 0) return NextResponse.json({ success: false, error: 'Nominal pembayaran tidak valid' }, { status: 400 })
     if (!paymentDate) return NextResponse.json({ success: false, error: 'Tanggal pembayaran wajib diisi' }, { status: 400 })
@@ -80,8 +87,22 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
 
     const now = new Date().toISOString()
-    const paymentRef = db.ref(`users/${userId}/loanPayments/${(await params).id}`).push()
-    const txRef = db.ref(`users/${userId}/transactions`).push()
+
+    // Deterministic keys when the client supplies a requestId (replay-safe).
+    const payHash = requestId
+      ? createHash('sha256').update(`${userId}\0${(await params).id}\0${requestId}`).digest('hex').slice(0, 40)
+      : null
+    if (payHash) {
+      const priorSnap = await db.ref(`users/${userId}/loanPayments/${(await params).id}/${payHash}`).get()
+      if (priorSnap.exists())
+        return NextResponse.json({ success: true, data: priorSnap.val() })
+    }
+    const paymentRef = payHash
+      ? { key: payHash }
+      : db.ref(`users/${userId}/loanPayments/${(await params).id}`).push()
+    const txRef = payHash
+      ? { key: `${payHash}_tx` }
+      : db.ref(`users/${userId}/transactions`).push()
     const paidAmount = Number(loan.paidAmount || 0) + amount
     const remainingAmount = Math.max(0, Number(loan.principalAmount || 0) - paidAmount)
 

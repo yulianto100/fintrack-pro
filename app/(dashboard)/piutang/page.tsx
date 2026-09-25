@@ -89,7 +89,10 @@ export default function PiutangPage() {
     if (!payLoan || !payForm.amount) return
     setSaving(true)
     try {
-      const res = await fetch(`/api/loans/${payLoan.id}/payments`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payForm, amount: Number(payForm.amount) }) })
+      // One requestId per payment intent — retries after a timeout replay
+      // the same id and the server dedupes instead of double-crediting.
+      const requestId = crypto.randomUUID()
+      const res = await fetch(`/api/loans/${payLoan.id}/payments`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payForm, amount: Number(payForm.amount), requestId }) })
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
       haptics.success(); toast.success(Number(payForm.amount) >= payLoan.remainingAmount ? 'Piutang lunas 🎉' : 'Pembayaran dicatat')

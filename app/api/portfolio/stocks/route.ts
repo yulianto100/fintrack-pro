@@ -137,8 +137,24 @@ export async function PATCH(request: Request) {
       })
     }
 
-    // ── Generic update ──
-    await holdRef.update({ ...updates, updatedAt: new Date().toISOString() })
+    // ── Generic update (whitelisted — symbol/avgPrice/lots/buyDate/notes) ──
+    const allowed: Record<string, unknown> = {}
+    if (typeof updates.symbol === 'string' && updates.symbol.trim()) allowed.symbol = updates.symbol.trim().toUpperCase()
+    if (updates.lots !== undefined) {
+      const n = Number(updates.lots)
+      if (!Number.isFinite(n) || n <= 0) return NextResponse.json({ success: false, error: 'Jumlah lot tidak valid' }, { status: 400 })
+      allowed.lots = n
+    }
+    if (updates.avgPrice !== undefined) {
+      const n = Number(updates.avgPrice)
+      if (!Number.isFinite(n) || n <= 0) return NextResponse.json({ success: false, error: 'Harga rata-rata tidak valid' }, { status: 400 })
+      allowed.avgPrice = n
+    }
+    if (typeof updates.buyDate === 'string') allowed.buyDate = updates.buyDate
+    if (typeof updates.notes === 'string') allowed.notes = updates.notes
+    if (Object.keys(allowed).length === 0)
+      return NextResponse.json({ success: false, error: 'Tidak ada perubahan valid' }, { status: 400 })
+    await holdRef.update({ ...allowed, updatedAt: new Date().toISOString() })
     return NextResponse.json({ success: true })
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })

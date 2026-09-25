@@ -68,10 +68,13 @@ export function useCreditCards() {
     notes?: string
   }) => {
     try {
+      // One requestId per payment intent — a retry after a timeout replays
+      // the same id, so the server can dedupe instead of double-charging.
+      const requestId = crypto.randomUUID()
       const res = await fetch(`/api/credit-cards/${params.creditCardId}/pay`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(params),
+        body: JSON.stringify({ ...params, requestId }),
       })
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
