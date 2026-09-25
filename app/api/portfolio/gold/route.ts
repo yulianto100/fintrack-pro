@@ -6,6 +6,7 @@ import { getAdminDatabase } from '@/lib/firebase-admin'
 import { calcGoldSellProfit } from '@/lib/investment-calculator'
 import { creditInvestmentSale } from '@/lib/notifications'
 import type { GoldHolding, WalletType } from '@/types'
+import { todayDateKey } from '@/lib/date-key'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -61,7 +62,7 @@ export async function POST(request: Request) {
       grams:          parsedGrams,
       source,
       goldType:       goldType || 'fisik',
-      buyDate:        buyDate  || new Date().toISOString().split('T')[0],
+      buyDate:        buyDate  || todayDateKey(),
       notes:          notes    || '',
       realizedProfit: 0,
       createdAt:      new Date().toISOString(),

@@ -9,6 +9,7 @@ import {
 import toast from 'react-hot-toast'
 import { formatCurrency } from '@/lib/utils'
 import type { WalletType } from '@/types'
+import { todayDateKey } from '@/lib/date-key'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type InvestType = 'saham' | 'emas' | 'reksadana' | 'sbn' | 'deposito'
@@ -67,7 +68,7 @@ const SBN_TYPES = [
   { value: 'SBSN' as SBNType, label: 'SBSN', desc: 'Surat Berharga Syariah',   taxRate: 15 },
 ]
 
-const todayStr = () => new Date().toISOString().split('T')[0]
+const todayStr = () => todayDateKey()
 
 // ─── UI helpers ───────────────────────────────────────────────────────────────
 function StepDot({ active, done, n }: { active: boolean; done: boolean; n: number }) {

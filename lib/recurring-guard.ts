@@ -4,6 +4,7 @@
  * Pure functions; UI in components/dashboard/RecurringDueGuard.tsx
  */
 import type { RecurringTransaction } from '@/types'
+import { todayDateKey, shiftDateKey } from '@/lib/date-key'
 
 export interface RecurringDue {
   id: string
@@ -23,14 +24,9 @@ export interface RecurringDue {
 export function getRecurringDue(items: RecurringTransaction[], now: Date = new Date()): RecurringDue[] {
   if (!items.length) return []
 
-  const today = now.toISOString().split('T')[0]
-  const tomorrow = new Date(now)
-  tomorrow.setDate(tomorrow.getDate() + 1)
-  const tomorrowStr = tomorrow.toISOString().split('T')[0]
-
-  const threeDays = new Date(now)
-  threeDays.setDate(threeDays.getDate() + 3)
-  const threeDaysStr = threeDays.toISOString().split('T')[0]
+  const today = todayDateKey(now.getTime())
+  const tomorrowStr = shiftDateKey(1, now.getTime())
+  const threeDaysStr = shiftDateKey(3, now.getTime())
 
   return items
     .filter((item) => item.isActive && item.nextRunDate <= threeDaysStr)

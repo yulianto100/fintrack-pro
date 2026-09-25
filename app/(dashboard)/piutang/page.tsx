@@ -8,6 +8,7 @@ import { useApiList } from '@/hooks/useApiData'
 import { formatCurrency } from '@/lib/utils'
 import { haptics } from '@/lib/haptics'
 import type { Loan, LoanPayment, WalletAccount } from '@/types'
+import { todayDateKey } from '@/lib/date-key'
 
 const STATUS: Record<Loan['status'], { label: string; tone: string; bg: string }> = {
   active: { label: 'Aktif', tone: 'var(--accent)', bg: 'rgba(34,197,94,0.10)' },
@@ -17,7 +18,7 @@ const STATUS: Record<Loan['status'], { label: string; tone: string; bg: string }
 }
 
 function today() {
-  return new Date().toISOString().slice(0, 10)
+  return todayDateKey()
 }
 
 function ModalShell({ title, subtitle, children, onClose }: { title: string; subtitle: string; children: React.ReactNode; onClose: () => void }) {

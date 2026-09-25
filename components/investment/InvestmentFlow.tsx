@@ -7,6 +7,7 @@ import { WalletSelectorStep }              from './WalletSelectorStep'
 import { formatCurrency }                  from '@/lib/utils'
 import toast                               from 'react-hot-toast'
 import type { WalletOption }               from './WalletSelectorStep'
+import { todayDateKey } from '@/lib/date-key'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -170,14 +171,20 @@ export function InvestmentFlow({
     const wAccId = activeWallet?.accountId ?? undefined
     const base   = { wallet: wType, walletAccountId: wAccId }
 
+    // Field names MUST match each route's expected payload — buyPrice/name/
+    // seriesCode/couponRate/tenor were silently rejected with 400, so 4 of 5
+    // investment types never saved.
     const payloadMap: Record<string, Record<string, unknown>> = {
-      saham:     { ...base, symbol: name.trim().toUpperCase(), lots: parseInt(qty) || 1, buyPrice: parsedAmount / ((parseInt(qty) || 1) * 100) },
-      emas:      { ...base, source: name.trim() || 'Antam', grams: qtyNum, buyPrice: parsedAmount / qtyNum },
-      reksadana: { ...base, name: name.trim(), unit: qtyNum, buyNAV: parsedAmount / qtyNum, currentNAV: parsedAmount / qtyNum },
-      sbn:       { ...base, seriesCode: name.trim(), nominal: parsedAmount, couponRate: 6.25,
-                   maturityDate: new Date(Date.now() + 3 * 365 * 86400000).toISOString().split('T')[0] },
+      saham:     { ...base, symbol: name.trim().toUpperCase(), lots: parseInt(qty) || 1,
+                   avgPrice: parsedAmount / ((parseInt(qty) || 1) * 100), buyDate: todayDateKey() },
+      emas:      { ...base, source: name.trim() || 'Antam', grams: qtyNum,
+                   buyPrice: parsedAmount / qtyNum, buyDate: todayDateKey() },
+      reksadana: { ...base, productName: name.trim(), unit: qtyNum,
+                   buyNAV: parsedAmount / qtyNum, currentNAV: parsedAmount / qtyNum, buyDate: todayDateKey() },
+      sbn:       { ...base, seri: name.trim(), type: 'ORI', nominal: parsedAmount,
+                   annualRate: 6.25, taxRate: 10, tenorMonths: parseInt(qty) || 36, startDate: todayDateKey() },
       deposito:  { ...base, bankName: name.trim(), nominal: parsedAmount, interestRate: 5.5,
-                   tenor: parseInt(qty) || 12, startDate: new Date().toISOString().split('T')[0] },
+                   tenorMonths: parseInt(qty) || 12, startDate: todayDateKey() },
     }
     const payload = payloadMap[investType] ?? base
 
@@ -208,7 +215,7 @@ export function InvestmentFlow({
             amount:          parsedAmount,
             wallet:          activeWallet.type,
             walletAccountId: activeWallet.accountId ?? undefined,
-            date:            new Date().toISOString().split('T')[0],
+            date:            todayDateKey(),
             description:     `Investasi ${investLabel}${name ? ` - ${name}` : ''}`,
             categoryId:      investCat?.id ?? undefined,
           }),

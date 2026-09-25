@@ -4,6 +4,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import type { ReksadanaHolding, Transaction } from '@/types'
+import { todayDateKey } from '@/lib/date-key'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -63,7 +64,7 @@ export async function POST(request: Request) {
       unit:       parsedUnit,
       buyNAV:     parsedBuyNAV,
       currentNAV: parsedCurrentNAV,
-      buyDate:    buyDate    || new Date().toISOString().split('T')[0],
+      buyDate:    buyDate    || todayDateKey(),
       notes:      notes      || '',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),

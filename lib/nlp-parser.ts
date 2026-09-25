@@ -5,6 +5,7 @@
  */
 
 import type { TransactionType, WalletType } from '@/types'
+import { todayDateKey, shiftDateKey } from '@/lib/date-key'
 
 export interface ParsedTransaction {
   type: TransactionType
@@ -71,20 +72,18 @@ const DATE_KEYWORDS: { keywords: string[]; getDate: () => string }[] = [
   {
     keywords: ['kemarin', 'kemaren', 'yesterday'],
     getDate: () => {
-      const d = new Date(); d.setDate(d.getDate() - 1)
-      return d.toISOString().split('T')[0]
+      return shiftDateKey(-1)
     },
   },
   {
     keywords: ['lusa', 'kemarin lusa'],
     getDate: () => {
-      const d = new Date(); d.setDate(d.getDate() - 2)
-      return d.toISOString().split('T')[0]
+      return shiftDateKey(-2)
     },
   },
   {
     keywords: ['hari ini', 'today', 'tadi', 'barusan'],
-    getDate: () => new Date().toISOString().split('T')[0],
+    getDate: () => todayDateKey(),
   },
 ]
 
@@ -230,7 +229,7 @@ function detectDate(text: string): string {
     }
   }
   // Default: today
-  return new Date().toISOString().split('T')[0]
+  return todayDateKey()
 }
 
 function calculateConfidence(

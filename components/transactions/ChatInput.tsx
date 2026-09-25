@@ -15,6 +15,7 @@ import { useApiList } from '@/hooks/useApiData'
 import type { Category, TransactionType, WalletType } from '@/types'
 import { formatCurrency } from '@/lib/utils'
 import toast from 'react-hot-toast'
+import { todayDateKey, shiftDateKey } from '@/lib/date-key'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -507,8 +508,8 @@ function DetailRow({ icon, label, value }: { icon: React.ReactNode; label: strin
 }
 
 function formatDateDisplay(dateStr: string): string {
-  const today = new Date().toISOString().split('T')[0]
-  const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0]
+  const today = todayDateKey()
+  const yesterday = shiftDateKey(-1)
 
   if (dateStr === today) return 'Hari ini'
   if (dateStr === yesterday) return 'Kemarin'

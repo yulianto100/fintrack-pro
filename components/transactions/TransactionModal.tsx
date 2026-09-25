@@ -16,6 +16,7 @@ import { SkeletonCard } from '@/components/shared/Skeleton'
 import { AttachmentLightbox } from '@/components/transactions/AttachmentLightbox'
 import { SmartCategorySuggestions } from '@/components/transactions/SmartCategorySuggestions'
 import { haptics } from '@/lib/haptics'
+import { todayDateKey } from '@/lib/date-key'
 
 const RECURRING_FREQS: { value: RecurringFrequency; label: string; icon: string }[] = [
   { value: 'daily',   label: 'Harian',   icon: '🌅' },
@@ -84,7 +85,7 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
   )
   const [categoryId,  setCategoryId ] = useState(transaction?.categoryId || '')
   const [description, setDescription] = useState(transaction?.description || '')
-  const [date,        setDate       ] = useState(transaction?.date || new Date().toISOString().split('T')[0])
+  const [date,        setDate       ] = useState(transaction?.date || todayDateKey())
   const [saving,      setSaving     ] = useState(false)
   const [attachment, setAttachment] = useState<AttachmentState>({
     url: transaction?.attachmentUrl,

@@ -8,6 +8,7 @@ import { useApiList } from '@/hooks/useApiData'
 import { EmptyHint } from '@/components/shared/EmptyHint'
 import { formatCurrency } from '@/lib/utils'
 import type { Bill, BillRecurring, Category, WalletAccount, WalletType } from '@/types'
+import { todayDateKey } from '@/lib/date-key'
 
 interface Props {
   categories: Category[]
@@ -29,7 +30,7 @@ interface BillForm {
 const MASKED = '••••••'
 
 function todayKey(): string {
-  return new Date().toISOString().slice(0, 10)
+  return todayDateKey()
 }
 
 function emptyForm(): BillForm {

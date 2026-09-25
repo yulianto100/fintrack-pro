@@ -6,6 +6,7 @@
 import type { Transaction, BudgetStatus } from '@/types'
 import { formatCurrency } from './utils'
 import { isExpenseForSummary } from '@/lib/transaction-rules'
+import { todayDateKey } from '@/lib/date-key'
 
 export interface AppNotification {
   id: string
@@ -134,7 +135,7 @@ export function generateNotifications(
   }
 
   // ── 3. No activity today ────────────────────────────────────────────────────
-  const today = now.toISOString().split('T')[0]
+  const today = todayDateKey(now.getTime())
   const dayOfMonth = now.getDate()
   const hasTodayTx = transactions.some((t) => t.date === today)
 

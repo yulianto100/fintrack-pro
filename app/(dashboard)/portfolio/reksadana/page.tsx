@@ -12,6 +12,7 @@ import toast from 'react-hot-toast'
 import { toastConfirm } from '@/lib/toast-undo'
 import { EmptyHint } from '@/components/shared/EmptyHint'
 import { SkeletonCard } from '@/components/shared/Skeleton'
+import { todayDateKey } from '@/lib/date-key'
 
 const RD_TYPES: { value: ReksadanaType; label: string; icon: string; color: string }[] = [
   { value: 'pasar_uang',       label: 'Pasar Uang',       icon: '💵', color: '#22c55e' },
@@ -88,7 +89,7 @@ function ModalShell({ title, onClose, children }: {
 
 const EMPTY_FORM = {
   productName: '', manager: '', type: 'pasar_uang' as ReksadanaType,
-  unit: '', buyNAV: '', buyDate: new Date().toISOString().split('T')[0], notes: '',
+  unit: '', buyNAV: '', buyDate: todayDateKey(), notes: '',
 }
 
 // ─── Main page ───────────────────────────────────────────────────────────────

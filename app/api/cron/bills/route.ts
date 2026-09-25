@@ -3,6 +3,7 @@ import { getAdminDatabase } from '@/lib/firebase-admin'
 import { persistNotificationOnce } from '@/lib/notifications-store'
 import type { Bill } from '@/types'
 import { isValidDateKey } from '@/lib/utils'
+import { todayDateKey } from '@/lib/date-key'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -28,7 +29,7 @@ export async function GET(request: Request) {
     if (!usersSnap.exists()) return NextResponse.json({ success: true, processed: 0 })
 
     // Day math must follow the WIB calendar (UTC+7), not the server timezone.
-    const wibTodayKey = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
+    const wibTodayKey = todayDateKey()
     const todayMs = Date.parse(`${wibTodayKey}T00:00:00Z`)
     let processed = 0
 

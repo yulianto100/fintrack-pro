@@ -1,5 +1,18 @@
 export type PeriodFrequency = 'daily' | 'weekly' | 'monthly' | 'yearly'
 
+/** WIB (UTC+7) date key for "today". Servers run UTC — a raw
+ *  `toISOString()` returns YESTERDAY's date before 07:00 WIB, silently
+ *  backdating transactions, buy dates and loan payments. Always use this
+ *  (or shiftDateKey) for date keys. */
+export function todayDateKey(nowMs: number = Date.now()): string {
+  return new Date(nowMs + 7 * 3600_000).toISOString().slice(0, 10)
+}
+
+/** WIB date key shifted by N days (negative = past). */
+export function shiftDateKey(days: number, nowMs: number = Date.now()): string {
+  return new Date(nowMs + 7 * 3600_000 + days * 86400_000).toISOString().slice(0, 10)
+}
+
 export function advanceDateKey(dateKey: string, frequency: PeriodFrequency): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey)
   if (!match) throw new Error('Tanggal tidak valid')

@@ -7,6 +7,7 @@
 import type { Transaction, Insight } from '@/types'
 import { formatCurrency } from '@/lib/utils'
 import { isExpenseForSummary } from '@/lib/transaction-rules'
+import { todayDateKey, shiftDateKey } from '@/lib/date-key'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -172,8 +173,8 @@ function detectFrequencySpikes(transactions: Transaction[]): SpendingAnomaly[] {
   const sdCount = stdDev(counts)
 
   // Check today and yesterday
-  const today = new Date().toISOString().split('T')[0]
-  const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0]
+  const today = todayDateKey()
+  const yesterday = shiftDateKey(-1)
 
   for (const day of [today, yesterday]) {
     const count = dailyCounts[day] || 0

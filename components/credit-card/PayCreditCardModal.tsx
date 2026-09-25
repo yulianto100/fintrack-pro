@@ -6,6 +6,7 @@ import { X, CreditCard } from 'lucide-react'
 import { useCreditCards } from '@/hooks/useCreditCards'
 import { useApiList }     from '@/hooks/useApiData'
 import type { CreditCard as CreditCardType, WalletAccount } from '@/types'
+import { todayDateKey } from '@/lib/date-key'
 
 const WALLET_OPTIONS = [
   { value: 'cash'    as const, icon: '💵', label: 'Cash'     },
@@ -33,7 +34,7 @@ export function PayCreditCardModal({ card, defaultAmount, onClose, onSuccess }: 
     if (defaultAmount === 'full')    return card.used.toString()
     return ''
   })
-  const [date,            setDate           ] = useState(new Date().toISOString().split('T')[0])
+  const [date,            setDate           ] = useState(todayDateKey())
   const [notes,           setNotes          ] = useState('')
   const [saving,          setSaving         ] = useState(false)
   const [walletAccountId, setWalletAccountId] = useState<string>('')

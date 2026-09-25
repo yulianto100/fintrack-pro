@@ -13,6 +13,7 @@ import toast from 'react-hot-toast'
 import { toastConfirm } from '@/lib/toast-undo'
 import { EmptyHint } from '@/components/shared/EmptyHint'
 import { SkeletonCard } from '@/components/shared/Skeleton'
+import { todayDateKey } from '@/lib/date-key'
 
 // Common bank names for quick-select autocomplete
 const BANK_SUGGESTIONS = ['BCA', 'Mandiri', 'BRI', 'BNI', 'CIMB Niaga', 'Jago', 'Sinarmas', 'Danamon', 'Permata', 'BTN']
@@ -57,7 +58,7 @@ export default function DepositoPage() {
   const [saving,      setSaving     ] = useState(false)
   const [form, setForm] = useState({
     bankName: '', nominal: '', interestRate: '', tenorMonths: '',
-    startDate: new Date().toISOString().split('T')[0], notes: '',
+    startDate: todayDateKey(), notes: '',
   })
 
   // ── Wallet state for add form ──
@@ -155,7 +156,7 @@ export default function DepositoPage() {
       addRequestIdRef.current = crypto.randomUUID()
       setShowAdd(false)
       refetch()
-      setForm({ bankName: '', nominal: '', interestRate: '', tenorMonths: '', startDate: new Date().toISOString().split('T')[0], notes: '' })
+      setForm({ bankName: '', nominal: '', interestRate: '', tenorMonths: '', startDate: todayDateKey(), notes: '' })
       setTargetWallet('bank')
       setTargetWalletAccountId('')
     } catch { toast.error('Gagal menambahkan deposito') }

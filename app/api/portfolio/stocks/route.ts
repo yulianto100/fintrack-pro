@@ -6,6 +6,7 @@ import { getAdminDatabase } from '@/lib/firebase-admin'
 import { mergeStock, calcStockSellProfit } from '@/lib/investment-calculator'
 import { creditInvestmentSale } from '@/lib/notifications'
 import type { StockHolding, WalletType } from '@/types'
+import { todayDateKey } from '@/lib/date-key'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -66,7 +67,7 @@ export async function POST(request: Request) {
       id: newRef.key!, userId,
       symbol: cleanSymbol,
       lots: parsedLots, avgPrice: parsedAvgPrice,
-      buyDate: buyDate || new Date().toISOString().split('T')[0],
+      buyDate: buyDate || todayDateKey(),
       notes: notes || '',
       realizedProfit: 0,
       createdAt: new Date().toISOString(),

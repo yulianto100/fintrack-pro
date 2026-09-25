@@ -5,6 +5,7 @@ import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { Loan, LoanPayment, Transaction, WalletAccount } from '@/types'
+import { todayDateKey } from '@/lib/date-key'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -16,7 +17,7 @@ async function getUserId(): Promise<string | null> {
 }
 
 function todayIso() {
-  return new Date().toISOString().slice(0, 10)
+  return todayDateKey()
 }
 
 function getStatus(remainingAmount: number, dueDate?: string): Loan['status'] {

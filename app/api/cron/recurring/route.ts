@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { persistNotificationOnce } from '@/lib/notifications-store'
-import { advanceDateKey, type PeriodFrequency } from '@/lib/date-key'
+import { advanceDateKey, type PeriodFrequency, todayDateKey } from '@/lib/date-key'
 import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
 import { isExpenseForWalletBalance } from '@/lib/transaction-rules'
 import type { RecurringTransaction, Transaction } from '@/types'
@@ -26,7 +26,7 @@ export async function GET(req: Request) {
     if (!usersSnap.exists()) return NextResponse.json({ success: true, processed: 0 })
 
     // Day keys follow the WIB calendar (UTC+7), matching how nextRunDate is written.
-    const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
+    const today = todayDateKey()
     let processed = 0
 
     const users = usersSnap.val() as Record<string, Record<string, unknown>>

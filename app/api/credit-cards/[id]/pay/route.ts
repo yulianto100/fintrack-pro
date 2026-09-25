@@ -7,6 +7,7 @@ import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
 import type { CreditCard, Transaction, WalletType } from '@/types'
 import { isValidDateKey } from '@/lib/utils'
+import { todayDateKey } from '@/lib/date-key'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -122,7 +123,7 @@ export async function POST(
       categoryName: 'Bayar Kartu Kredit',
       categoryIcon: '💳',
       description: notes || `Bayar ${card.name}`,
-      date:        date || new Date().toISOString().split('T')[0],
+      date:        date || todayDateKey(),
       wallet:      walletType,
       ...(walletAccountId && { walletAccountId }),
       // Tag so expense stats & CC list can identify this

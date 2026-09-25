@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import type { NetWorthSnapshot } from '@/types'
+import { todayDateKey } from '@/lib/date-key'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -56,7 +57,7 @@ export async function POST(request: Request) {
     // Append-only, one snapshot per WIB calendar day. The day's value is
     // updated in place (so intraday edits don't create thousands of points)
     // but createdAt is the FIRST time we saw the day — history never moves.
-    const dayKey = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)
+    const dayKey = todayDateKey()
     const dayRef = db.ref(`users/${userId}/netWorthHistory/day_${dayKey}`)
     const existing = await dayRef.get()
     if (existing.exists()) {

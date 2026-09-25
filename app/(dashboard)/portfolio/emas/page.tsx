@@ -14,6 +14,7 @@ import toast from 'react-hot-toast'
 import { toastConfirm } from '@/lib/toast-undo'
 import { EmptyHint } from '@/components/shared/EmptyHint'
 import { SkeletonCard } from '@/components/shared/Skeleton'
+import { todayDateKey } from '@/lib/date-key'
 
 // ─── Provider config — Emasku dihapus ──────────────────────────────────────
 const PROVIDERS: Record<GoldSource, { label: string; icon: string; color: string; type: GoldType }> = {
@@ -213,7 +214,7 @@ export default function EmasPage() {
   const [saving,   setSaving  ] = useState(false)
   const [form,     setForm    ] = useState({
     grams: '', source: 'antam' as GoldSource, goldType: 'fisik' as GoldType,
-    buyPrice: '', buyDate: new Date().toISOString().split('T')[0], notes: '',
+    buyPrice: '', buyDate: todayDateKey(), notes: '',
   })
   const [sellTarget, setSellTarget] = useState<GoldHolding | null>(null)
   const [expandedSources, setExpandedSources] = useState<Record<string, boolean>>({})
@@ -322,7 +323,7 @@ export default function EmasPage() {
       toast.success('Emas berhasil ditambahkan! ✓')
       addRequestIdRef.current = crypto.randomUUID()
       setShowAdd(false)
-      setForm({ grams:'', source:'antam', goldType:'fisik', buyPrice:'', buyDate: new Date().toISOString().split('T')[0], notes:'' })
+      setForm({ grams:'', source:'antam', goldType:'fisik', buyPrice:'', buyDate: todayDateKey(), notes:'' })
       refetch()
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Gagal menambahkan emas')
