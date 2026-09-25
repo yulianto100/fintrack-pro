@@ -197,7 +197,7 @@ export function InvestmentFlow({
             c.name.toLowerCase().includes('invest') || c.name.toLowerCase().includes('tabungan')
         )
 
-        await fetch('/api/transactions', {
+        const txRes  = await fetch('/api/transactions', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             type:            'expense',
@@ -209,6 +209,10 @@ export function InvestmentFlow({
             categoryId:      investCat?.id ?? undefined,
           }),
         })
+        const txJson = await txRes.json()
+        // A silent failure here leaves the investment recorded without the
+        // wallet deduction — surface it instead of pretending success.
+        if (!txJson.success) throw new Error(txJson.error || 'Investasi tercatat, tapi potong saldo gagal — cek wallet manual')
 
         // 3. Sync wallet balances
         await fetch('/api/wallet-accounts/sync', { method: 'POST' }).catch(() => {})

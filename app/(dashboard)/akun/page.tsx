@@ -513,7 +513,8 @@ const CreditDetailSheet = memo(function CreditDetailSheet({ account, hidden, onC
   const billing   = getBillingStatus(pct, due?.days ?? 999)
   const minPayment = Math.round(used * 0.10)
   const providerName = account.providerName || account.name
-  const { data: allTransactions } = useApiList<Transaction>('/api/transactions?limit=500', { refreshMs: 15000 })
+  // Full history — monthly summaries must not miss rows beyond a 500 window.
+  const { data: allTransactions } = useApiList<Transaction>('/api/transactions?limit=-1', { refreshMs: 15000 })
   const monthlyChangePct = useMemo(
     () => getCreditCardMonthlyChange(allTransactions, account.id),
     [allTransactions, account.id]

@@ -3,7 +3,8 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { calcGoldSellProfit } from '@/lib/investment-calculator'
-import type { GoldHolding } from '@/types'
+import { creditInvestmentSale } from '@/lib/notifications'
+import type { GoldHolding, WalletType } from '@/types'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -81,10 +82,17 @@ export async function PATCH(request: Request) {
     const holdRef = db.ref(`users/${userId}/portfolio/gold/${id}`)
 
     // ── PARTIAL SELL action ──
+    // Proceeds are credited to the wallet HERE, server-side and idempotently,
+    // in the same atomic write as the holding update — the browser must never
+    // be the one creating the income row (silent failure lost the money).
     if (action === 'sell') {
-      const { sellGrams, sellPrice } = body
+      const { sellGrams, sellPrice, targetWallet, targetWalletAccountId } = body
       if (!sellGrams || !sellPrice)
         return NextResponse.json({ success: false, error: 'sellGrams dan sellPrice wajib diisi' }, { status: 400 })
+
+      const parsedSellPrice = parseFloat(sellPrice)
+      if (!Number.isFinite(parsedSellPrice) || parsedSellPrice <= 0)
+        return NextResponse.json({ success: false, error: 'Harga jual tidak valid' }, { status: 400 })
 
       const snap = await holdRef.get()
       if (!snap.exists()) return NextResponse.json({ success: false, error: 'Holding tidak ditemukan' }, { status: 404 })
@@ -99,24 +107,40 @@ export async function PATCH(request: Request) {
 
       const { realizedProfit } = calcGoldSellProfit(
         gramsToSell,
-        parseFloat(sellPrice),
+        parsedSellPrice,
         holding.buyPrice || 0
       )
 
       const remainingGrams = holding.grams - gramsToSell
+      const cumulativeProfit = (holding.realizedProfit || 0) + realizedProfit
+      const saleKey = `gold_sale_${id}_${Date.now()}`
+      const wallet = (['cash', 'bank', 'ewallet'].includes(targetWallet) ? targetWallet : 'bank') as WalletType
+      const proceeds = gramsToSell * parsedSellPrice
 
+      // Never write a parent and its child in the same update (RTDB rejects it).
+      const updates: Record<string, unknown> = {}
       if (remainingGrams <= 0.0001) {
-        await holdRef.remove()
-        return NextResponse.json({ success: true, deleted: true, realizedProfit })
+        updates[`users/${userId}/portfolio/gold/${id}`] = null // delete
+      } else {
+        updates[`users/${userId}/portfolio/gold/${id}/grams`] = remainingGrams
+        updates[`users/${userId}/portfolio/gold/${id}/realizedProfit`] = cumulativeProfit
+        updates[`users/${userId}/portfolio/gold/${id}/updatedAt`] = new Date().toISOString()
       }
 
-      const cumulativeProfit = (holding.realizedProfit || 0) + realizedProfit
-      await holdRef.update({
-        grams:          remainingGrams,
-        realizedProfit: cumulativeProfit,
-        updatedAt:      new Date().toISOString(),
+      await db.ref().update(updates)
+      await creditInvestmentSale(db, userId, saleKey, {
+        amount: proceeds,
+        description: `Hasil jual emas ${holding.source} (${gramsToSell}gr @ Rp ${parsedSellPrice.toLocaleString('id-ID')}/gr)`,
+        wallet,
+        walletAccountId: typeof targetWalletAccountId === 'string' && targetWalletAccountId ? targetWalletAccountId : undefined,
+        tag: 'gold_sale',
       })
-      return NextResponse.json({ success: true, deleted: false, realizedProfit, remainingGrams })
+
+      return NextResponse.json({
+        success: true, deleted: remainingGrams <= 0.0001, realizedProfit,
+        ...(remainingGrams > 0.0001 && { remainingGrams }),
+        proceeds, transactionId: saleKey,
+      })
     }
 
     // ── Generic update ──

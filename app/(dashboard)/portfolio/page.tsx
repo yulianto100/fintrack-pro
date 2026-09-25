@@ -330,7 +330,8 @@ function PortfolioContent() {
   const { data: deposits, refetch: refetchDeposits } = useApiList<Deposit>('/api/portfolio/deposits?status=all', { refreshMs: 30000 })
   const { data: sbnList, refetch: refetchSbn } = useApiList<SBNHolding>('/api/portfolio/sbn', { refreshMs: 60000 })
   const { data: reksadanaList, refetch: refetchReksadana } = useApiList<ReksadanaHolding>('/api/portfolio/reksadana', { refreshMs: 60000 })
-  const { data: transactions, refetch: refetchTransactions } = useApiList<Transaction>('/api/transactions?limit=500', { refreshMs: 15000 })
+  // Full history — wallet balance cards must not miss rows beyond a 500 window.
+  const { data: transactions, refetch: refetchTransactions } = useApiList<Transaction>('/api/transactions?limit=-1', { refreshMs: 15000 })
 
   const [walletAccounts, setWalletAccounts] = useState<WalletAccount[]>([])
 

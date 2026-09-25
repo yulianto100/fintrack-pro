@@ -20,24 +20,6 @@ const WALLET_OPTS: { value: WalletType; icon: string; label: string }[] = [
 
 // ─── Shared helpers ───────────────────────────────────────────────────────────
 
-async function getOrCreateInvestasiCategory(): Promise<{ id: string; name: string; icon: string }> {
-  try {
-    const res  = await fetch('/api/categories?type=income')
-    const json = await res.json()
-    if (json.success && Array.isArray(json.data)) {
-      const found = json.data.find((c: { name: string }) => c.name.toLowerCase() === 'investasi')
-      if (found) return { id: found.id, name: found.name, icon: found.icon }
-    }
-    const cr = await fetch('/api/categories', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Investasi', type: 'income', icon: '📈', color: '#22C55E' }),
-    })
-    const cj = await cr.json()
-    if (cj.success) return { id: cj.data.id, name: 'Investasi', icon: '📈' }
-  } catch { /* fall through */ }
-  return { id: '', name: 'Investasi', icon: '📈' }
-}
-
 async function getOrCreateWalletAccount(
   type: 'bank' | 'ewallet',
   name: string,
@@ -202,18 +184,8 @@ export function SahamSellModal({ holding, currentPrice, onClose, onSuccess }: Sa
 
     setSaving(true)
     try {
-      const res  = await fetch('/api/portfolio/stocks', {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: holding.id, action: 'sell', sellLots: lots, sellPrice: price }),
-      })
-      const json = await res.json()
-      if (!json.success) throw new Error(json.error)
-
-      const profit        = json.realizedProfit as number
-      const totalProceeds = lots * 100 * price
-      const walletLabel   = WALLET_OPTS.find(w => w.value === targetWallet)?.label ?? targetWallet
-
-      // Resolve / auto-create wallet account if needed
+      // Resolve / auto-create wallet account BEFORE selling, so the server
+      // can credit the proceeds to the right account in the same operation.
       let resolvedAccountId = targetWalletAccountId
       if (!resolvedAccountId && newWalletName.trim() && (targetWallet === 'bank' || targetWallet === 'ewallet')) {
         resolvedAccountId = await getOrCreateWalletAccount(targetWallet, newWalletName.trim(), walletAccounts)
@@ -221,26 +193,26 @@ export function SahamSellModal({ holding, currentPrice, onClose, onSuccess }: Sa
           toast.success(`💳 Wallet "${newWalletName.trim()}" dibuat otomatis`, { id: 'new-wallet', duration: 3000 })
       }
 
-      // Find / create Investasi income category
-      const category = await getOrCreateInvestasiCategory()
+      const res  = await fetch('/api/portfolio/stocks', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: holding.id, action: 'sell', sellLots: lots, sellPrice: price,
+          targetWallet,
+          ...(resolvedAccountId && { targetWalletAccountId: resolvedAccountId }),
+        }),
+      })
+      const json = await res.json()
+      if (!json.success) throw new Error(json.error)
 
-      try {
-        await fetch('/api/transactions', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: 'income', amount: totalProceeds, wallet: targetWallet,
-            ...(resolvedAccountId && { walletAccountId: resolvedAccountId }),
-            description: `Hasil jual saham ${holding.symbol} (${lots} lot @ Rp ${price.toLocaleString('id-ID')})`,
-            date: new Date().toISOString().split('T')[0],
-            categoryId: category.id, categoryName: category.name, categoryIcon: category.icon,
-            isSystemTransaction: true,
-          }),
-        })
-        const destLabel = resolvedAccountId
-          ? (walletAccounts.find(a => a.id === resolvedAccountId)?.name ?? newWalletName.trim() ?? walletLabel)
-          : walletLabel
-        toast.success(`💰 ${formatCurrency(totalProceeds)} masuk ke ${destLabel}`, { id: 'sell-income', duration: 4000 })
-      } catch { /* silent */ }
+      const profit        = json.realizedProfit as number
+      const totalProceeds = (json.proceeds as number) ?? lots * 100 * price
+      const walletLabel   = WALLET_OPTS.find(w => w.value === targetWallet)?.label ?? targetWallet
+      // The income transaction is created server-side (idempotent) — the
+      // browser no longer POSTs it, so a failed POST can't lose the money.
+      const destLabel = resolvedAccountId
+        ? (walletAccounts.find(a => a.id === resolvedAccountId)?.name ?? newWalletName.trim() ?? walletLabel)
+        : walletLabel
+      toast.success(`💰 ${formatCurrency(totalProceeds)} masuk ke ${destLabel}`, { id: 'sell-income', duration: 4000 })
 
       if (json.deleted) {
         toast.success(`✓ ${holding.symbol} terjual semua. P&L: ${profit >= 0 ? '+' : ''}${formatCurrency(profit)}`)
@@ -373,17 +345,8 @@ export function EmasSellModal({ holding, currentSellPrice, sourceLabel, onClose,
 
     setSaving(true)
     try {
-      const res  = await fetch('/api/portfolio/gold', {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: holding.id, action: 'sell', sellGrams: grams, sellPrice: price }),
-      })
-      const json = await res.json()
-      if (!json.success) throw new Error(json.error)
-
-      const profit        = json.realizedProfit as number
-      const totalProceeds = grams * price
-      const walletLabel   = WALLET_OPTS.find(w => w.value === targetWallet)?.label ?? targetWallet
-
+      // Resolve / auto-create wallet account BEFORE selling, so the server
+      // can credit the proceeds to the right account in the same operation.
       let resolvedAccountId = targetWalletAccountId
       if (!resolvedAccountId && newWalletName.trim() && (targetWallet === 'bank' || targetWallet === 'ewallet')) {
         resolvedAccountId = await getOrCreateWalletAccount(targetWallet, newWalletName.trim(), walletAccounts)
@@ -391,25 +354,26 @@ export function EmasSellModal({ holding, currentSellPrice, sourceLabel, onClose,
           toast.success(`💳 Wallet "${newWalletName.trim()}" dibuat otomatis`, { id: 'new-wallet', duration: 3000 })
       }
 
-      const category = await getOrCreateInvestasiCategory()
+      const res  = await fetch('/api/portfolio/gold', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: holding.id, action: 'sell', sellGrams: grams, sellPrice: price,
+          targetWallet,
+          ...(resolvedAccountId && { targetWalletAccountId: resolvedAccountId }),
+        }),
+      })
+      const json = await res.json()
+      if (!json.success) throw new Error(json.error)
 
-      try {
-        await fetch('/api/transactions', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: 'income', amount: totalProceeds, wallet: targetWallet,
-            ...(resolvedAccountId && { walletAccountId: resolvedAccountId }),
-            description: `Hasil jual emas ${sourceLabel} (${grams}gr @ Rp ${price.toLocaleString('id-ID')}/gr)`,
-            date: new Date().toISOString().split('T')[0],
-            categoryId: category.id, categoryName: category.name, categoryIcon: category.icon,
-            isSystemTransaction: true,
-          }),
-        })
-        const destLabel = resolvedAccountId
-          ? (walletAccounts.find(a => a.id === resolvedAccountId)?.name ?? newWalletName.trim() ?? walletLabel)
-          : walletLabel
-        toast.success(`💰 ${formatCurrency(totalProceeds)} masuk ke ${destLabel}`, { id: 'sell-income', duration: 4000 })
-      } catch { /* silent */ }
+      const profit        = json.realizedProfit as number
+      const totalProceeds = (json.proceeds as number) ?? grams * price
+      const walletLabel   = WALLET_OPTS.find(w => w.value === targetWallet)?.label ?? targetWallet
+      // The income transaction is created server-side (idempotent) — the
+      // browser no longer POSTs it, so a failed POST can't lose the money.
+      const destLabel = resolvedAccountId
+        ? (walletAccounts.find(a => a.id === resolvedAccountId)?.name ?? newWalletName.trim() ?? walletLabel)
+        : walletLabel
+      toast.success(`💰 ${formatCurrency(totalProceeds)} masuk ke ${destLabel}`, { id: 'sell-income', duration: 4000 })
 
       if (json.deleted) {
         toast.success(`✓ Emas ${sourceLabel} terjual semua. P&L: ${profit >= 0 ? '+' : ''}${formatCurrency(profit)}`)

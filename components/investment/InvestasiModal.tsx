@@ -222,41 +222,45 @@ export function InvestasiModal({ walletBalances, onClose, onSuccess }: Props) {
   }
 
   async function addToPortfolio(date: string) {
+    // Each branch must verify the response — a silent failure here deducts
+    // the wallet (tx already created) but never records the investment.
+    const post = async (url: string, payload: Record<string, unknown>) => {
+      const res  = await fetch(url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const json = await res.json()
+      if (!json.success) throw new Error(json.error || 'Gagal menyimpan ke portfolio')
+    }
     switch (investType) {
       case 'saham':
-        await fetch('/api/portfolio/stocks', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ symbol: kodeSaham.toUpperCase(), lots: parseFloat(jumlahLot), avgPrice: parseFloat(hargaLot), buyDate: sahamBuyDate || date, notes: sekuritas }),
-        }); break
+        await post('/api/portfolio/stocks',
+          { symbol: kodeSaham.toUpperCase(), lots: parseFloat(jumlahLot), avgPrice: parseFloat(hargaLot), buyDate: sahamBuyDate || date, notes: sekuritas })
+        break
       case 'emas':
-        await fetch('/api/portfolio/gold', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ grams: parseFloat(beratEmas), source: emasSource, goldType: emasGoldType, buyPrice: parseFloat(hargaGram), buyDate: emasBuyDate || date, notes: emasNotes || 'Dibeli via FAB' }),
-        }); break
+        await post('/api/portfolio/gold',
+          { grams: parseFloat(beratEmas), source: emasSource, goldType: emasGoldType, buyPrice: parseFloat(hargaGram), buyDate: emasBuyDate || date, notes: emasNotes || 'Dibeli via FAB' })
+        break
       case 'reksadana': {
         const nav = parseFloat(reksaBuyNAV || '0')
-        await fetch('/api/portfolio/reksadana', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ productName: namaReksa, manager: reksaManager || '', type: reksaType, unit: parseFloat(reksaUnit), buyNAV: nav, currentNAV: nav, buyDate: reksaBuyDate || date, notes: 'Dibeli via FAB' }),
-        }); break
+        await post('/api/portfolio/reksadana',
+          { productName: namaReksa, manager: reksaManager || '', type: reksaType, unit: parseFloat(reksaUnit), buyNAV: nav, currentNAV: nav, buyDate: reksaBuyDate || date, notes: 'Dibeli via FAB' })
+        break
       }
       case 'sbn': {
         const taxRate = SBN_TYPES.find(t => t.value === sbnType)?.taxRate ?? 10
-        await fetch('/api/portfolio/sbn', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ seri: sbnSeri.toUpperCase(), type: sbnType, nominal: total, annualRate: parseFloat(sbnRate || '0'), taxRate, tenorMonths: parseInt(sbnTenor || '0'), startDate: sbnDate || date, notes: 'Dibeli via FAB' }),
-        }); break
+        await post('/api/portfolio/sbn',
+          { seri: sbnSeri.toUpperCase(), type: sbnType, nominal: total, annualRate: parseFloat(sbnRate || '0'), taxRate, tenorMonths: parseInt(sbnTenor || '0'), startDate: sbnDate || date, notes: 'Dibeli via FAB' })
+        break
       }
       case 'deposito':
-        await fetch('/api/portfolio/deposits', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            bankName: bankDepo, nominal: total, interestRate: parseFloat(bungaDepo),
-            tenorMonths: parseInt(durasiDepo), startDate: depoDate || date, notes: 'Dibeli via FAB',
-            targetWallet: wallet,
-            ...(walletAccountId && { targetWalletAccountId: walletAccountId }),
-          }),
-        }); break
+        await post('/api/portfolio/deposits', {
+          bankName: bankDepo, nominal: total, interestRate: parseFloat(bungaDepo),
+          tenorMonths: parseInt(durasiDepo), startDate: depoDate || date, notes: 'Dibeli via FAB',
+          targetWallet: wallet,
+          ...(walletAccountId && { targetWalletAccountId: walletAccountId }),
+        })
+        break
     }
   }
 

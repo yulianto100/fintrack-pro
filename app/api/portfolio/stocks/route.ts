@@ -3,7 +3,8 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { mergeStock, calcStockSellProfit } from '@/lib/investment-calculator'
-import type { StockHolding } from '@/types'
+import { creditInvestmentSale } from '@/lib/notifications'
+import type { StockHolding, WalletType } from '@/types'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -72,10 +73,18 @@ export async function PATCH(request: Request) {
     const holdRef = db.ref(`users/${userId}/portfolio/stocks/${id}`)
 
     // ── PARTIAL SELL action ──
+    // The sale proceeds are credited to the wallet HERE, server-side and
+    // idempotently, in the same atomic write as the holding update. The
+    // browser used to POST the income row separately with a silent catch —
+    // a failure there lost the money while the holding was already reduced.
     if (action === 'sell') {
-      const { sellLots, sellPrice } = body
+      const { sellLots, sellPrice, targetWallet, targetWalletAccountId } = body
       if (!sellLots || !sellPrice)
         return NextResponse.json({ success: false, error: 'sellLots dan sellPrice wajib diisi' }, { status: 400 })
+
+      const parsedSellPrice = parseFloat(sellPrice)
+      if (!Number.isFinite(parsedSellPrice) || parsedSellPrice <= 0)
+        return NextResponse.json({ success: false, error: 'Harga jual tidak valid' }, { status: 400 })
 
       const snap = await holdRef.get()
       if (!snap.exists()) return NextResponse.json({ success: false, error: 'Holding tidak ditemukan' }, { status: 404 })
@@ -89,26 +98,43 @@ export async function PATCH(request: Request) {
 
       const { sharesSold, realizedProfit } = calcStockSellProfit(
         lotsToSell,
-        parseFloat(sellPrice),
+        parsedSellPrice,
         holding.avgPrice
       )
 
       const remainingLots = holding.lots - lotsToSell
+      const cumulativeProfit = (holding.realizedProfit || 0) + realizedProfit
 
+      // Deterministic key: one payout per holding sale — a retry (double
+      // submit, network replay) can never credit twice.
+      const saleKey = `stock_sale_${id}_${Date.now()}`
+      const wallet = (['cash', 'bank', 'ewallet'].includes(targetWallet) ? targetWallet : 'bank') as WalletType
+      const proceeds = sharesSold * parsedSellPrice
+
+      // Never write a parent and its child in the same update (RTDB rejects it).
+      const updates: Record<string, unknown> = {}
       if (remainingLots === 0) {
-        // Delete holding if fully sold
-        await holdRef.remove()
-        return NextResponse.json({ success: true, deleted: true, realizedProfit, sharesSold })
+        updates[`users/${userId}/portfolio/stocks/${id}`] = null // delete
+      } else {
+        updates[`users/${userId}/portfolio/stocks/${id}/lots`] = remainingLots
+        updates[`users/${userId}/portfolio/stocks/${id}/realizedProfit`] = cumulativeProfit
+        updates[`users/${userId}/portfolio/stocks/${id}/updatedAt`] = new Date().toISOString()
       }
 
-      // Update reduced holding
-      const cumulativeProfit = (holding.realizedProfit || 0) + realizedProfit
-      await holdRef.update({
-        lots:           remainingLots,
-        realizedProfit: cumulativeProfit,
-        updatedAt:      new Date().toISOString(),
+      await db.ref().update(updates)
+      await creditInvestmentSale(db, userId, saleKey, {
+        amount: proceeds,
+        description: `Hasil jual saham ${holding.symbol} (${lotsToSell} lot @ Rp ${parsedSellPrice.toLocaleString('id-ID')})`,
+        wallet,
+        walletAccountId: typeof targetWalletAccountId === 'string' && targetWalletAccountId ? targetWalletAccountId : undefined,
+        tag: 'stock_sale',
       })
-      return NextResponse.json({ success: true, deleted: false, realizedProfit, sharesSold, remainingLots })
+
+      return NextResponse.json({
+        success: true, deleted: remainingLots === 0, realizedProfit, sharesSold,
+        ...(remainingLots > 0 && { remainingLots }),
+        proceeds, transactionId: saleKey,
+      })
     }
 
     // ── Generic update ──

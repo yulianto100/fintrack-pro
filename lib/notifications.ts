@@ -221,6 +221,67 @@ export async function payoutMaturedSBN(
   })
 }
 
+/**
+ * Create the income transaction for a partial/full investment sale.
+ * Idempotent: a deterministic key per (holding, sale) makes a retry a no-op.
+ * Called by the stocks/gold sell routes so the money can never be lost when
+ * the browser-side POST fails.
+ */
+export async function creditInvestmentSale(
+  db: ReturnType<typeof getAdminDatabase>,
+  userId: string,
+  txKey: string,
+  params: {
+    amount: number
+    description: string
+    wallet: WalletType
+    walletAccountId?: string
+    tag: string
+  },
+): Promise<void> {
+  const amount = Number(params.amount)
+  if (!Number.isFinite(amount) || amount <= 0) return
+
+  const txRef = db.ref(`users/${userId}/transactions/${txKey}`)
+  const existing = await txRef.get()
+  if (existing.exists()) return
+
+  let categoryId = 'investment_sale'
+  let categoryName = 'Investasi'
+  let categoryIcon = '📈'
+  try {
+    const catSnap = await db.ref(`users/${userId}/categories`).get()
+    if (catSnap.exists()) {
+      const cats = Object.values(catSnap.val() as Record<string, { id?: string; name?: string; icon?: string; type?: string }>)
+      const inv = cats.find((c) => (c.name || '').toLowerCase() === 'investasi' && c.type === 'income')
+      if (inv?.id) {
+        categoryId = inv.id
+        categoryName = inv.name || 'Investasi'
+        categoryIcon = inv.icon || '📈'
+      }
+    }
+  } catch { /* category lookup is best-effort */ }
+
+  const now = new Date().toISOString()
+  const tx: Transaction = {
+    id: txKey,
+    userId,
+    type: 'income',
+    amount,
+    categoryId,
+    categoryName,
+    categoryIcon,
+    description: params.description,
+    date: now.slice(0, 10),
+    wallet: params.wallet,
+    ...(params.walletAccountId && { walletAccountId: params.walletAccountId }),
+    tags: [params.tag],
+    createdAt: now,
+    updatedAt: now,
+  }
+  await txRef.set(tx)
+}
+
 export async function checkDepositNotifications(): Promise<void> {
   const db = getAdminDatabase()
   const snapshot = await db.ref('users').get()

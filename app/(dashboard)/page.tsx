@@ -36,7 +36,10 @@ export default function DashboardPage() {
   const { setHandler } = useRefreshContext()
   const requestedAction = searchParams.get('action')
 
-  const { data: allTx, refetch: refetchAllTx } = useApiList<Transaction>('/api/transactions?limit=500', { refreshMs: 60000 })
+  // Full history (limit=-1 → unlimited, capped 10000 server-side): wallet
+  // balances and monthly stats computed from a 500-row window silently drift
+  // for accounts with more transactions.
+  const { data: allTx, refetch: refetchAllTx } = useApiList<Transaction>('/api/transactions?limit=-1', { refreshMs: 60000 })
   const { data: creditCards } = useApiList<CreditCard>('/api/credit-cards', { refreshMs: 60000 })
   const { data: walletAccounts, refetch: refetchWalletAccounts } = useApiList<{ id: string; name: string; type: 'bank' | 'ewallet'; balance: number }>('/api/wallet-accounts', { refreshMs: 30000 })
   const { data: goldHoldings, refetch: refetchGoldHoldings } = useApiList<GoldHolding>('/api/portfolio/gold', { refreshMs: 60000 })
