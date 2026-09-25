@@ -81,3 +81,63 @@ test('period advancement clamps end-of-month and uses scheduled date', () => {
     rmSync(output, { recursive: true, force: true })
   }
 })
+
+test('ensureOpeningBalance tolerates the optimistic null pass and rejects only unknown accounts', async () => {
+  const output = mkdtempSync(join(tmpdir(), 'fintrack-opening-'))
+  try {
+    execFileSync('node_modules/.bin/tsc', [
+      'lib/wallet-balance.ts', 'lib/transaction-rules.ts', 'types/index.ts',
+      '--module', 'commonjs', '--target', 'es2022', '--skipLibCheck',
+      '--esModuleInterop', '--outDir', output, '--rootDir', '.',
+    ])
+    const require = createRequire(import.meta.url)
+    const { ensureOpeningBalance } = require(join(output, 'lib/wallet-balance.js'))
+
+    // Faithful mini fake of the admin RTDB transaction protocol: the callback
+    // runs once with null (optimistic pass); a non-undefined result is sent as
+    // a compare-and-set against the server value, retrying the callback with
+    // the real data. Returning undefined aborts.
+    const fakeDb = (user) => {
+      const state = { user: user ?? null }
+      const snapshot = () => ({
+        val: () => state.user,
+        child: (path) => {
+          let cur = state.user
+          for (const part of path.split('/')) cur = cur?.[part]
+          return { val: () => (cur === undefined ? null : cur) }
+        },
+      })
+      return {
+        ref: () => ({
+          transaction: async (fn) => {
+            const first = fn(null)
+            if (first === undefined) return { committed: false, snapshot: snapshot() }
+            if (state.user !== null) {
+              const second = fn(structuredClone(state.user))
+              if (second === undefined) return { committed: false, snapshot: snapshot() }
+              if (second !== null) state.user = second
+              return { committed: true, snapshot: snapshot() }
+            }
+            if (first !== null) state.user = first
+            return { committed: true, snapshot: snapshot() }
+          },
+        }),
+      }
+    }
+
+    // Valid account whose openingBalance is already set — this exact case threw
+    // "Akun wallet tidak valid" in production before the null-pass guard.
+    const withOpening = fakeDb({ walletAccounts: { a1: { id: 'a1', type: 'bank', balance: 1000, openingBalance: 250 } }, transactions: {} })
+    assert.equal(await ensureOpeningBalance(withOpening, 'u', 'bank', 'a1'), 250)
+
+    // Valid account without openingBalance — inferred from balance, then stored.
+    const withoutOpening = fakeDb({ walletAccounts: { a1: { id: 'a1', type: 'bank', balance: 1000 } }, transactions: {} })
+    assert.equal(await ensureOpeningBalance(withoutOpening, 'u', 'bank', 'a1'), 1000)
+
+    // Unknown account and wallet-type mismatch must still abort.
+    await assert.rejects(() => ensureOpeningBalance(fakeDb({ walletAccounts: {}, transactions: {} }), 'u', 'bank', 'nope'), /Akun wallet tidak valid/)
+    await assert.rejects(() => ensureOpeningBalance(fakeDb({ walletAccounts: { a1: { id: 'a1', type: 'ewallet' } }, transactions: {} }), 'u', 'bank', 'a1'), /Akun wallet tidak valid/)
+  } finally {
+    rmSync(output, { recursive: true, force: true })
+  }
+})

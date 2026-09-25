@@ -70,6 +70,9 @@ export async function GET(req: Request) {
 
             const userRef = db.ref(`users/${userId}`)
             const execution = await userRef.transaction((current) => {
+              // The optimistic pass always sees null; aborting there would stop
+              // the transaction before it ever reads the server value.
+              if (current === null) return current
               const schedule = current?.recurringTransactions?.[recurId]
               if (!schedule || !schedule.isActive || schedule.nextRunDate !== runDate) return undefined
               if (current.transactions?.[runKey]) return undefined

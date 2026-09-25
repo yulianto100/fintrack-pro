@@ -46,6 +46,10 @@ export async function ensureOpeningBalance(
 ): Promise<number> {
   const userRef = db.ref(`users/${userId}`)
   const result = await userRef.transaction((current) => {
+    // Firebase invokes this callback once with null (optimistic estimate) before
+    // it reads the server value. Returning undefined on that pass aborts the
+    // transaction outright, so treat the null pass as "no change yet".
+    if (current === null) return current
     const account = current?.walletAccounts?.[accountId]
     if (!account || account.type !== wallet) return undefined
     if (Number.isFinite(account.openingBalance)) return current

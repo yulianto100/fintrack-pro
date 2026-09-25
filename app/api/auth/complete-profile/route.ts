@@ -41,7 +41,10 @@ export async function POST(request: Request) {
     const completionToken = randomUUID()
     const userRef = db.ref(`users/${userId}`)
     const completionClaim = await userRef.transaction((current) => {
-      if (!current || current.profile?.profileCompleted === true || current.auth?.passwordHash) return undefined
+      // The optimistic pass always sees null; aborting there would stop the
+      // transaction before it ever reads the server value.
+      if (current === null) return current
+      if (current.profile?.profileCompleted === true || current.auth?.passwordHash) return undefined
       const now = Date.now()
       if (current.profileCompletionClaim?.expiresAt > now) return undefined
       return {
