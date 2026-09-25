@@ -279,7 +279,29 @@ export async function creditInvestmentSale(
     createdAt: now,
     updatedAt: now,
   }
-  await txRef.set(tx)
+
+  const updates: Record<string, unknown> = {
+    [`users/${userId}/transactions/${txKey}`]: tx,
+  }
+
+  // Credit the stored wallet account balance in the same atomic write, so the
+  // proceeds are visible even when the browser-side sync never runs (it was a
+  // silent-catch fire-and-forget — a failure left the tx recorded but the
+  // stored balance stale).
+  if (params.walletAccountId) {
+    const accountSnap = await db.ref(`users/${userId}/walletAccounts/${params.walletAccountId}`).get()
+    if (accountSnap.exists()) {
+      const txSnap = await db.ref(`users/${userId}/transactions`).get()
+      const allTxs: Transaction[] = txSnap.exists() ? Object.values(txSnap.val()) : []
+      const account = accountSnap.val() as { balance?: number; openingBalance?: number }
+      const opening = inferOpeningBalance(allTxs, params.wallet, params.walletAccountId, account)
+      updates[`users/${userId}/walletAccounts/${params.walletAccountId}/openingBalance`] = opening
+      updates[`users/${userId}/walletAccounts/${params.walletAccountId}/balance`] =
+        opening + calculateWalletBalance(allTxs, params.wallet, params.walletAccountId) + amount
+    }
+  }
+
+  await db.ref().update(updates)
 }
 
 export async function checkDepositNotifications(): Promise<void> {
