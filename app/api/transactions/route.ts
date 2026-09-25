@@ -8,7 +8,7 @@ import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balan
 import { isExpenseForSummary } from '@/lib/transaction-rules'
 import { persistNotificationOnce } from '@/lib/notifications-store'
 import type { BudgetCategory, Transaction } from '@/types'
-import { isValidDateKey } from '@/lib/utils'
+import { isValidDateKey, safeNum } from '@/lib/utils'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -212,7 +212,7 @@ export async function POST(request: Request) {
       }
       const cc = ccSnap.val()
       creditCardForUpdate = cc
-      const remaining = Number(cc.limit || 0) - Number(cc.used || 0)
+      const remaining = safeNum(cc.limit) - safeNum(cc.used)
       if (amt > remaining) {
         return NextResponse.json({
           success: false,
@@ -275,7 +275,7 @@ export async function POST(request: Request) {
     // ── UPDATE CREDIT CARD USED AMOUNT ──────────────────────────────────────
     if (isCreditCardExpense) {
       updates[`users/${userId}/creditCards/${body.creditCardId}/used`] =
-        Number(creditCardForUpdate?.used || 0) + amt
+        safeNum(creditCardForUpdate?.used) + amt
       updates[`users/${userId}/creditCards/${body.creditCardId}/updatedAt`] = now
     }
 

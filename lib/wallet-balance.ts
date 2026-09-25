@@ -1,4 +1,5 @@
 import { isExpenseForWalletBalance, isIncomeForWalletBalance } from './transaction-rules'
+import { safeNum } from './safe-num'
 import type { getAdminDatabase } from './firebase-admin'
 import type { Transaction, WalletType } from '../types'
 
@@ -16,11 +17,11 @@ export function calculateWalletBalance(
     const toAccount = accountId
       ? tx.toWalletAccountId === accountId
       : tx.toWallet === wallet && !tx.toWalletAccountId
-    if (isIncomeForWalletBalance(tx) && fromAccount) balance += Number(tx.amount || 0)
-    if (isExpenseForWalletBalance(tx) && fromAccount) balance -= Number(tx.amount || 0)
+    if (isIncomeForWalletBalance(tx) && fromAccount) balance += safeNum(tx.amount)
+    if (isExpenseForWalletBalance(tx) && fromAccount) balance -= safeNum(tx.amount)
     if (tx.type === 'transfer') {
-      if (fromAccount) balance -= Number(tx.amount || 0)
-      if (toAccount) balance += Number(tx.amount || 0)
+      if (fromAccount) balance -= safeNum(tx.amount)
+      if (toAccount) balance += safeNum(tx.amount)
     }
   }
   return balance
@@ -34,7 +35,7 @@ export function inferOpeningBalance(
 ): number {
   if (Number.isFinite(account.openingBalance)) return Number(account.openingBalance)
   const delta = calculateWalletBalance(transactions, wallet, accountId)
-  return Number(account.balance || 0) - delta
+  return safeNum(account.balance) - delta
 }
 
 export async function ensureOpeningBalance(

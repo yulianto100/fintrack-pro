@@ -4,7 +4,7 @@ import { authOptions } from '@/lib/auth'
 import { getAdminDatabase, getAdminStorageBucket } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { Transaction } from '@/types'
-import { isValidDateKey } from '@/lib/utils'
+import { isValidDateKey, safeNum } from '@/lib/utils'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -114,8 +114,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (isCreditCardEdit) {
       const newCreditCardId = body.creditCardId || original.creditCardId
       const oldCreditCardId = original.creditCardId
-      const newAmount       = body.amount !== undefined ? Number(body.amount) : original.amount
-      const oldAmount       = original.amount
+      const newAmount       = body.amount !== undefined ? safeNum(body.amount) : safeNum(original.amount)
+      const oldAmount       = safeNum(original.amount)
 
       if (newCreditCardId && (newCreditCardId !== oldCreditCardId || newAmount !== oldAmount)) {
         // If target card changed, refund old card and charge new card
@@ -123,14 +123,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
           const oldCcSnap = await db.ref(`users/${userId}/creditCards/${oldCreditCardId}`).get()
           if (oldCcSnap.exists()) {
             const oldCc   = oldCcSnap.val()
-            const refunded = Math.max(0, Number(oldCc.used || 0) - oldAmount)
+            const refunded = Math.max(0, safeNum(oldCc.used) - oldAmount)
             dbUpdates[`users/${userId}/creditCards/${oldCreditCardId}/used`]      = refunded
             dbUpdates[`users/${userId}/creditCards/${oldCreditCardId}/updatedAt`] = new Date().toISOString()
           }
           const newCcSnap = await db.ref(`users/${userId}/creditCards/${newCreditCardId}`).get()
           if (newCcSnap.exists()) {
             const newCc    = newCcSnap.val()
-            const charged  = Number(newCc.used || 0) + newAmount
+            const charged  = safeNum(newCc.used) + newAmount
             dbUpdates[`users/${userId}/creditCards/${newCreditCardId}/used`]      = charged
             dbUpdates[`users/${userId}/creditCards/${newCreditCardId}/updatedAt`] = new Date().toISOString()
           }
@@ -145,7 +145,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
             const ccSnap = await db.ref(`users/${userId}/creditCards/${newCreditCardId}`).get()
             if (ccSnap.exists()) {
               const cc      = ccSnap.val()
-              const newUsed = Math.max(0, Number(cc.used || 0) + chargeAmount)
+              const newUsed = Math.max(0, safeNum(cc.used) + chargeAmount)
               dbUpdates[`users/${userId}/creditCards/${newCreditCardId}/used`]      = newUsed
               dbUpdates[`users/${userId}/creditCards/${newCreditCardId}/updatedAt`] = new Date().toISOString()
             }
@@ -174,8 +174,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       // Update creditCard used: refund old card, charge new card
       const newCreditCardId = body.creditCardId
       const oldCreditCardId = original.creditCardId
-      const newAmount       = body.amount !== undefined ? Number(body.amount) : original.amount
-      const oldAmount       = original.amount
+      const newAmount       = body.amount !== undefined ? safeNum(body.amount) : safeNum(original.amount)
+      const oldAmount       = safeNum(original.amount)
 
       if (oldCreditCardId && oldCreditCardId !== newCreditCardId) {
         // Payment moved to another card: reversing the old payment RESTORES the old
@@ -183,13 +183,13 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         const oldCcSnap = await db.ref(`users/${userId}/creditCards/${oldCreditCardId}`).get()
         if (oldCcSnap.exists()) {
           const oldCc = oldCcSnap.val()
-          dbUpdates[`users/${userId}/creditCards/${oldCreditCardId}/used`]      = Math.max(0, Number(oldCc.used || 0) + oldAmount)
+          dbUpdates[`users/${userId}/creditCards/${oldCreditCardId}/used`]      = Math.max(0, safeNum(oldCc.used) + oldAmount)
           dbUpdates[`users/${userId}/creditCards/${oldCreditCardId}/updatedAt`] = new Date().toISOString()
         }
         const newCcSnap = await db.ref(`users/${userId}/creditCards/${newCreditCardId}`).get()
         if (newCcSnap.exists()) {
           const newCc = newCcSnap.val()
-          dbUpdates[`users/${userId}/creditCards/${newCreditCardId}/used`]      = Math.max(0, Number(newCc.used || 0) - newAmount)
+          dbUpdates[`users/${userId}/creditCards/${newCreditCardId}/used`]      = Math.max(0, safeNum(newCc.used) - newAmount)
           dbUpdates[`users/${userId}/creditCards/${newCreditCardId}/updatedAt`] = new Date().toISOString()
         }
       } else if (oldCreditCardId && newAmount !== oldAmount) {
@@ -198,7 +198,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         if (ccSnap.exists()) {
           const cc = ccSnap.val()
           // Payment = reduces used. More payment = reduce more; less payment = reduce less.
-          const newUsed = Math.max(0, Number(cc.used || 0) + (oldAmount - newAmount))
+          const newUsed = Math.max(0, safeNum(cc.used) + (oldAmount - newAmount))
           dbUpdates[`users/${userId}/creditCards/${oldCreditCardId}/used`]      = newUsed
           dbUpdates[`users/${userId}/creditCards/${oldCreditCardId}/updatedAt`] = new Date().toISOString()
         }
@@ -220,7 +220,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         const ccSnap = await db.ref(`users/${userId}/creditCards/${cardId}`).get()
         if (ccSnap.exists()) {
           const cc = ccSnap.val()
-          dbUpdates[`users/${userId}/creditCards/${cardId}/used`]      = Math.max(0, Number(cc.used || 0) - Number(original.amount || 0))
+          dbUpdates[`users/${userId}/creditCards/${cardId}/used`]      = Math.max(0, safeNum(cc.used) - safeNum(original.amount))
           dbUpdates[`users/${userId}/creditCards/${cardId}/updatedAt`] = new Date().toISOString()
         }
       }
@@ -268,8 +268,8 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
           const cc    = ccSnap.val()
           // Deleting an expense refunds the card; deleting a payment restores the debt.
           const newUsed = tx.type === 'credit_expense'
-            ? Math.max(0, Number(cc.used || 0) - Number(tx.amount || 0))
-            : Math.max(0, Number(cc.used || 0) + Number(tx.amount || 0))
+            ? Math.max(0, safeNum(cc.used) - safeNum(tx.amount))
+            : Math.max(0, safeNum(cc.used) + safeNum(tx.amount))
           await db.ref().update({
             [`users/${userId}/transactions/${(await params).id}`]: null,
             [`users/${userId}/creditCards/${tx.creditCardId}/used`]: newUsed,

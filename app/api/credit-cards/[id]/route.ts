@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { CreditCard } from '@/types'
+import { safeNum } from '@/lib/utils'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -40,7 +41,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 
       if (body.limit !== undefined) {
         const limit = Number(body.limit)
-        if (!Number.isFinite(limit) || limit <= 0 || limit < Number(current.used || 0)) {
+        if (!Number.isFinite(limit) || limit <= 0 || limit < safeNum(current.used)) {
           return NextResponse.json({ success: false, error: 'Limit tidak valid atau lebih kecil dari tagihan' }, { status: 400 })
         }
         updates.limit = limit

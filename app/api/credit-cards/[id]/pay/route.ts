@@ -6,7 +6,7 @@ import { getAdminDatabase } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
 import type { CreditCard, Transaction, WalletType } from '@/types'
-import { isValidDateKey } from '@/lib/utils'
+import { isValidDateKey, safeNum } from '@/lib/utils'
 import { todayDateKey } from '@/lib/date-key'
 
 async function getUserId(): Promise<string | null> {
@@ -71,6 +71,9 @@ export async function POST(
       return NextResponse.json({ success: false, error: 'Kartu tidak ditemukan' }, { status: 404 })
 
     const card: CreditCard = { ...cardSnap.val(), id: (await params).id }
+    // Stored `used` may be undefined/NaN on legacy cards — read it safely or
+    // every guard below fails open (`NaN <= 0` is false) and NaN gets written back.
+    const cardUsed = safeNum(card.used)
     if (walletAccountId && (!accountSnap?.exists() || accountSnap.val()?.type !== walletType))
       return NextResponse.json({ success: false, error: 'Akun sumber tidak valid' }, { status: 400 })
 
@@ -85,13 +88,13 @@ export async function POST(
     }
 
     // ── Validations ────────────────────────────────────────────────────────
-    if (card.used <= 0)
+    if (cardUsed <= 0)
       return NextResponse.json({ success: false, error: 'Tidak ada tagihan yang perlu dibayar' }, { status: 400 })
 
-    if (amt > card.used)
+    if (amt > cardUsed)
       return NextResponse.json({
         success: false,
-        error: `Jumlah melebihi tagihan. Tagihan: Rp ${card.used.toLocaleString('id-ID')}`,
+        error: `Jumlah melebihi tagihan. Tagihan: Rp ${cardUsed.toLocaleString('id-ID')}`,
       }, { status: 400 })
 
     // Check wallet balance
@@ -136,7 +139,7 @@ export async function POST(
     } as Transaction
 
     await db.ref().update({
-      [`users/${userId}/creditCards/${(await params).id}/used`]: Math.max(0, card.used - amt),
+      [`users/${userId}/creditCards/${(await params).id}/used`]: Math.max(0, cardUsed - amt),
       [`users/${userId}/creditCards/${(await params).id}/updatedAt`]: now,
       [`users/${userId}/transactions/${newRef.key}`]: payTx,
     })

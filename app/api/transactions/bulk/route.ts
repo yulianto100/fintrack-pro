@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth'
 import { getAdminDatabase, getAdminStorageBucket } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { Transaction } from '@/types'
+import { safeNum } from '@/lib/utils'
 
 export const runtime = 'nodejs'
 
@@ -73,10 +74,10 @@ export async function DELETE(request: Request) {
           if (ccSnap.exists()) {
             const cc = ccSnap.val() as { used?: number }
             // Deleting an expense refunds the card; deleting a payment restores the debt.
-            const delta = tx.type === 'credit_expense' ? -Number(tx.amount || 0) : Number(tx.amount || 0)
+            const delta = tx.type === 'credit_expense' ? -safeNum(tx.amount) : safeNum(tx.amount)
             await db.ref().update({
               [`users/${userId}/transactions/${id}`]: null,
-              [`users/${userId}/creditCards/${tx.creditCardId}/used`]: Math.max(0, Number(cc.used || 0) + delta),
+              [`users/${userId}/creditCards/${tx.creditCardId}/used`]: Math.max(0, safeNum(cc.used) + delta),
               [`users/${userId}/creditCards/${tx.creditCardId}/updatedAt`]: new Date().toISOString(),
             })
             deleted++

@@ -6,6 +6,7 @@ import { getAdminDatabase } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { Loan, LoanPayment, Transaction, WalletAccount } from '@/types'
 import { todayDateKey } from '@/lib/date-key'
+import { safeNum } from '@/lib/utils'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -75,7 +76,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
     const loan = loanSnap.val() as Loan
     if (loan.status === 'written_off') return NextResponse.json({ success: false, error: 'Piutang sudah dihapuskan' }, { status: 400 })
-    const remaining = Number(loan.remainingAmount || 0)
+    const remaining = safeNum(loan.remainingAmount)
     if (remaining <= 0) return NextResponse.json({ success: false, error: 'Piutang sudah lunas' }, { status: 400 })
     if (amount > remaining) return NextResponse.json({ success: false, error: `Maksimal pembayaran Rp ${remaining.toLocaleString('id-ID')}` }, { status: 400 })
 
@@ -104,8 +105,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const txRef = payHash
       ? { key: `${payHash}_tx` }
       : db.ref(`users/${userId}/transactions`).push()
-    const paidAmount = Number(loan.paidAmount || 0) + amount
-    const remainingAmount = Math.max(0, Number(loan.principalAmount || 0) - paidAmount)
+    const paidAmount = safeNum(loan.paidAmount) + amount
+    const remainingAmount = Math.max(0, safeNum(loan.principalAmount) - paidAmount)
 
     const payment: LoanPayment = {
       id: paymentRef.key!,

@@ -4,6 +4,9 @@ import { format, parseISO, differenceInDays, addMonths } from 'date-fns'
 import { id } from 'date-fns/locale'
 import type { Deposit, DepositWithCountdown } from '@/types'
 
+// ---- NUMERIC SAFETY ----
+export { safeNum } from './safe-num'
+
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
