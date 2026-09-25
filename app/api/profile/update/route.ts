@@ -18,8 +18,10 @@ export async function PATCH(request: Request) {
 
   try {
     const { name } = await request.json()
-    const trimmed = name?.trim()
+    const trimmed = typeof name === 'string' ? name.trim() : ''
     if (!trimmed) return NextResponse.json({ success: false, error: 'Nama tidak boleh kosong' }, { status: 400 })
+    // Cap length — the name rides in every session token and list render.
+    if (trimmed.length > 60) return NextResponse.json({ success: false, error: 'Nama maksimal 60 karakter' }, { status: 400 })
 
     const db = getAdminDatabase()
 

@@ -17,9 +17,20 @@ export async function POST(request: Request) {
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   try {
     const subscription = await request.json()
-    if (!subscription?.endpoint) return NextResponse.json({ error: 'Invalid subscription' }, { status: 400 })
+    if (typeof subscription?.endpoint !== 'string' || !subscription.endpoint.startsWith('https://'))
+      return NextResponse.json({ error: 'Invalid subscription' }, { status: 400 })
+    // Whitelist — a raw spread lets a client drop arbitrary keys (or giant
+    // strings) into the subscription node.
+    const keys = subscription.keys && typeof subscription.keys === 'object' ? subscription.keys : {}
+    const record = {
+      endpoint: subscription.endpoint.slice(0, 2000),
+      ...(typeof keys.p256dh === 'string' && { keys: { p256dh: keys.p256dh.slice(0, 500) } }),
+      ...(typeof keys.auth === 'string' && { keys: { ...(typeof keys.p256dh === 'string' ? { p256dh: keys.p256dh.slice(0, 500) } : {}), auth: keys.auth.slice(0, 200) } }),
+      ...(subscription.expirationTime !== undefined && { expirationTime: subscription.expirationTime }),
+      createdAt: new Date().toISOString(),
+    }
     const key = Buffer.from(subscription.endpoint).toString('base64').slice(0, 50)
-    await getAdminDatabase().ref(`users/${userId}/pushSubscriptions/${key}`).set({ ...subscription, createdAt: new Date().toISOString() })
+    await getAdminDatabase().ref(`users/${userId}/pushSubscriptions/${key}`).set(record)
     return NextResponse.json({ success: true })
   } catch (err) {
     return NextResponse.json({ error: String(err) }, { status: 500 })

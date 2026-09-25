@@ -9,6 +9,24 @@ export const runtime = 'nodejs'
 const MAX_SIZE = 6 * 1024 * 1024
 const ALLOWED = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf'])
 
+/**
+ * Sniff magic bytes — the client MIME type is attacker-controlled, so a file
+ * labelled image/png could actually be HTML/script and get served back to the
+ * user's browser. Returns the DETECTED mime, or null when it is not one of the
+ * allowed formats.
+ */
+function detectMime(buffer: Buffer): string | null {
+  if (buffer.length < 12) return null
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg'
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return 'image/png'
+  if (
+    buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46 &&
+    buffer[8] === 0x57 && buffer[9] === 0x45 && buffer[10] === 0x42 && buffer[11] === 0x50
+  ) return 'image/webp'
+  if (buffer[0] === 0x25 && buffer[1] === 0x50 && buffer[2] === 0x44 && buffer[3] === 0x46) return 'application/pdf'
+  return null
+}
+
 interface StoredAttachmentFields {
   attachmentUrl?: string | null
   attachmentPath?: string | null
@@ -89,13 +107,20 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       return NextResponse.json({ success: false, error: 'Ukuran maksimal 6 MB' }, { status: 400 })
     }
 
+    const buffer = Buffer.from(await upload.arrayBuffer())
+    // Verify actual content — never trust the client MIME. The detected type
+    // is what gets stored and served back.
+    const detectedMime = detectMime(buffer)
+    if (!detectedMime) {
+      return NextResponse.json({ success: false, error: 'File bukan gambar/PDF yang valid' }, { status: 400 })
+    }
+
     const tx = txSnap.val() as StoredAttachmentFields
     const previousPath = tx.attachmentPath || null
-    const ext = getExtension(upload.type)
+    const ext = getExtension(detectedMime)
     const path = `users/${userId}/transactions/${txId}/receipt-${Date.now()}.${ext}`
     const downloadToken = randomUUID()
-    const buffer = Buffer.from(await upload.arrayBuffer())
-    const attachmentType = getAttachmentType(upload.type)
+    const attachmentType = getAttachmentType(detectedMime)
 
     try {
       const bucket = getAdminStorageBucket()
@@ -104,7 +129,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       await file.save(buffer, {
         resumable: false,
         metadata: {
-          contentType: upload.type,
+          contentType: detectedMime,
           cacheControl: 'public, max-age=31536000',
           metadata: {
             firebaseStorageDownloadTokens: downloadToken,
@@ -150,7 +175,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       attachmentType,
       attachmentSize: upload.size,
       attachmentData: buffer.toString('base64'),
-      attachmentContentType: upload.type,
+      attachmentContentType: detectedMime,
       attachmentStorage: 'database',
       attachmentUpdatedAt: version,
       updatedAt: new Date().toISOString(),
@@ -191,9 +216,14 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       return NextResponse.json({ success: false, error: 'Struk tidak ditemukan' }, { status: 404 })
     }
 
-    return new NextResponse(Buffer.from(attachmentData, 'base64'), {
+    // nosniff: without it a mislabeled payload could be sniffed as HTML and
+    // executed in the app origin (stored XSS).
+    const safeType = ALLOWED.has(contentType) ? contentType : 'application/octet-stream'
+    return new NextResponse(new Uint8Array(Buffer.from(attachmentData, 'base64')), {
       headers: {
-        'Content-Type': contentType,
+        'Content-Type': safeType,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Disposition': 'inline',
         'Cache-Control': 'private, no-store, max-age=0',
       },
     })
