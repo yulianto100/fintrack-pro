@@ -141,3 +141,35 @@ test('ensureOpeningBalance tolerates the optimistic null pass and rejects only u
     rmSync(output, { recursive: true, force: true })
   }
 })
+
+test('deposit rules accept zero interest and reject only non-numeric/negative values', () => {
+  const output = mkdtempSync(join(tmpdir(), 'fintrack-deposit-'))
+  try {
+    execFileSync('node_modules/.bin/tsc', [
+      'lib/deposit-rules.ts', '--module', 'commonjs', '--target', 'es2022',
+      '--skipLibCheck', '--esModuleInterop', '--outDir', output, '--rootDir', '.',
+    ])
+    const require = createRequire(import.meta.url)
+    const { checkDepositNominal, checkDepositRate, checkDepositTenor } = require(join(output, 'lib/deposit-rules.js'))
+
+    // Bunga 0% must be accepted — the round-10 `<= 0` guard rejected it and
+    // every zero-interest deposit failed with "Gagal menambahkan deposito".
+    assert.equal(checkDepositRate('0').ok, true)
+    assert.equal(checkDepositRate(0).ok, true)
+    assert.equal(checkDepositRate('5.25').ok, true)
+    assert.equal(checkDepositRate('-1').ok, false)
+    assert.equal(checkDepositRate('').ok, false)
+    assert.equal(checkDepositRate('abc').ok, false)
+
+    assert.equal(checkDepositNominal('2500000').ok, true)
+    assert.equal(checkDepositNominal('0').ok, false)
+    assert.equal(checkDepositNominal('abc').ok, false)
+    assert.equal(checkDepositNominal('').ok, false)
+
+    assert.equal(checkDepositTenor('1').ok, true)
+    assert.equal(checkDepositTenor('0').ok, false)
+    assert.equal(checkDepositTenor('abc').ok, false)
+  } finally {
+    rmSync(output, { recursive: true, force: true })
+  }
+})

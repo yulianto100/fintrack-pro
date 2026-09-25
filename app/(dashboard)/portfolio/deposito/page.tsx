@@ -159,7 +159,7 @@ export default function DepositoPage() {
       setForm({ bankName: '', nominal: '', interestRate: '', tenorMonths: '', startDate: todayDateKey(), notes: '' })
       setTargetWallet('bank')
       setTargetWalletAccountId('')
-    } catch { toast.error('Gagal menambahkan deposito') }
+    } catch (err) { toast.error(err instanceof Error && err.message ? err.message : 'Gagal menambahkan deposito') }
     finally { setSaving(false) }
   }
 
@@ -213,7 +213,7 @@ export default function DepositoPage() {
       if (!json.success) throw new Error(json.error)
       toast.success('Deposito berhasil diupdate! ✓')
       setEditTarget(null); refetch()
-    } catch { toast.error('Gagal mengupdate deposito') }
+    } catch (err) { toast.error(err instanceof Error && err.message ? err.message : 'Gagal mengupdate deposito') }
     finally { setEditSaving(false) }
   }
 

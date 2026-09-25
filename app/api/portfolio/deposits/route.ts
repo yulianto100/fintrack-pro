@@ -4,6 +4,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { calculateDepositMaturity, isValidDateKey } from '@/lib/utils'
+import { checkDepositNominal, checkDepositRate, checkDepositTenor } from '@/lib/deposit-rules'
 import type { Deposit } from '@/types'
 
 async function getUserId(): Promise<string | null> {
@@ -39,16 +40,22 @@ export async function POST(request: Request) {
     const body = await request.json()
     const { bankName, nominal, interestRate, tenorMonths, startDate, notes,
             targetWallet, targetWalletAccountId, targetWalletAccountName, requestId } = body
-    if (!bankName || !nominal || !interestRate || !tenorMonths || !startDate)
+    const missing = (v: unknown) => v === undefined || v === null || v === ''
+    if (missing(bankName) || missing(nominal) || missing(interestRate) || missing(tenorMonths) || missing(startDate))
       return NextResponse.json({ success: false, error: 'Semua field wajib diisi' }, { status: 400 })
-    // NaN guard — non-numeric strings pass the truthiness check above.
-    const parsedNominal   = parseFloat(nominal)
-    const parsedRate      = parseFloat(interestRate)
-    const parsedTenor     = parseInt(tenorMonths)
-    if (!Number.isFinite(parsedNominal) || parsedNominal <= 0 ||
-        !Number.isFinite(parsedRate)    || parsedRate    <= 0 ||
-        !Number.isFinite(parsedTenor)   || parsedTenor   <= 0)
-      return NextResponse.json({ success: false, error: 'Nominal, bunga, dan tenor harus angka lebih dari 0' }, { status: 400 })
+    // Numeric guards. Bunga 0% VALID — zero-interest deposits are common; the
+    // round-10 `<= 0` check rejected them and surfaced only a generic toast.
+    const nominalCheck = checkDepositNominal(nominal)
+    if (!nominalCheck.ok) return NextResponse.json({ success: false, error: nominalCheck.error }, { status: 400 })
+    const rateCheck = checkDepositRate(interestRate)
+    if (!rateCheck.ok) return NextResponse.json({ success: false, error: rateCheck.error }, { status: 400 })
+    const tenorCheck = checkDepositTenor(tenorMonths)
+    if (!tenorCheck.ok) return NextResponse.json({ success: false, error: tenorCheck.error }, { status: 400 })
+    if (!isValidDateKey(startDate))
+      return NextResponse.json({ success: false, error: 'Tanggal mulai tidak valid' }, { status: 400 })
+    const parsedNominal = nominalCheck.value
+    const parsedRate    = rateCheck.value
+    const parsedTenor   = tenorCheck.value
 
     const { maturityDate, finalValue, totalInterest } = calculateDepositMaturity(
       parsedNominal, parsedRate, parsedTenor, startDate
@@ -110,8 +117,8 @@ export async function PATCH(request: Request) {
 
     if (parsedNominal      !== undefined && (!Number.isFinite(parsedNominal)      || parsedNominal      <= 0))
       return NextResponse.json({ success: false, error: 'Nominal tidak valid' }, { status: 400 })
-    if (parsedInterestRate !== undefined && (!Number.isFinite(parsedInterestRate) || parsedInterestRate <= 0))
-      return NextResponse.json({ success: false, error: 'Bunga tidak valid' }, { status: 400 })
+    if (parsedInterestRate !== undefined && (!Number.isFinite(parsedInterestRate) || parsedInterestRate < 0))
+      return NextResponse.json({ success: false, error: 'Bunga tidak boleh negatif' }, { status: 400 })
     if (parsedTenorMonths  !== undefined && (!Number.isFinite(parsedTenorMonths)  || parsedTenorMonths  <= 0))
       return NextResponse.json({ success: false, error: 'Tenor tidak valid' }, { status: 400 })
     if (parsedNominal      !== undefined) updates.nominal      = parsedNominal
