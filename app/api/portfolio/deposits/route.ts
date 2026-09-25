@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { createHash } from 'node:crypto'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
@@ -37,7 +38,7 @@ export async function POST(request: Request) {
   try {
     const body = await request.json()
     const { bankName, nominal, interestRate, tenorMonths, startDate, notes,
-            targetWallet, targetWalletAccountId, targetWalletAccountName } = body
+            targetWallet, targetWalletAccountId, targetWalletAccountName, requestId } = body
     if (!bankName || !nominal || !interestRate || !tenorMonths || !startDate)
       return NextResponse.json({ success: false, error: 'Semua field wajib diisi' }, { status: 400 })
 
@@ -46,7 +47,16 @@ export async function POST(request: Request) {
     )
     const db     = getAdminDatabase()
     const ref    = db.ref(`users/${userId}/portfolio/deposits`)
-    const newRef = ref.push()
+    // Replay-safe: a retry of the same intent (requestId) returns the stored deposit.
+    const holdingKey = requestId
+      ? `dep_${createHash('sha256').update(`${userId}\0${requestId}`).digest('hex').slice(0, 40)}`
+      : null
+    if (holdingKey) {
+      const priorSnap = await ref.child(holdingKey).get()
+      if (priorSnap.exists())
+        return NextResponse.json({ success: true, data: priorSnap.val() }, { status: 201 })
+    }
+    const newRef = holdingKey ? ref.child(holdingKey) : ref.push()
     const deposit: Deposit = {
       id: newRef.key!, userId, bankName,
       nominal: parseFloat(nominal), interestRate: parseFloat(interestRate),

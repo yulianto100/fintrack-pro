@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useEffect, useCallback } from 'react'
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useApiList } from '@/hooks/useApiData'
 import { formatCurrency, formatDate, formatNumber, addMonthsToDateKey } from '@/lib/utils'
@@ -111,6 +111,9 @@ export default function SBNPage() {
   const [showAdd, setShowAdd] = useState(false)
   const [saving,  setSaving ] = useState(false)
   const [errors,  setErrors ] = useState<Record<string, string>>({})
+  // Intent-scoped idempotency key — retry of the same save replays it;
+  // regenerated after every success so a new intent gets a fresh id.
+  const addRequestIdRef = useRef(crypto.randomUUID())
   const [form,    setForm   ] = useState(EMPTY_FORM)
 
   // ── Edit modal ──
@@ -193,7 +196,7 @@ export default function SBNPage() {
     setErrors({})
     setSaving(true)
     try {
-      const payload = { ...form, taxRate: String(taxRateForType(form.type)) }
+      const payload = { ...form, taxRate: String(taxRateForType(form.type)), requestId: addRequestIdRef.current }
       const res  = await fetch('/api/portfolio/sbn', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -201,6 +204,7 @@ export default function SBNPage() {
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
       toast.success('SBN berhasil ditambahkan! ✓')
+      addRequestIdRef.current = crypto.randomUUID()
       setShowAdd(false); refetch()
       setForm(EMPTY_FORM)
     } catch { toast.error('Gagal menambahkan SBN') }

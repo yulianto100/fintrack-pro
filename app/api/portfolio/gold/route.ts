@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { createHash } from 'node:crypto'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
@@ -32,7 +33,7 @@ export async function POST(request: Request) {
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
   try {
     const body = await request.json()
-    const { grams, source, goldType, buyPrice, buyDate, notes } = body
+    const { grams, source, goldType, buyPrice, buyDate, notes, requestId } = body
 
     if (!grams || parseFloat(grams) <= 0)
       return NextResponse.json({ success: false, error: 'Jumlah gram harus lebih dari 0' }, { status: 400 })
@@ -40,7 +41,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'Provider wajib dipilih' }, { status: 400 })
 
     const db     = getAdminDatabase()
-    const newRef = db.ref(`users/${userId}/portfolio/gold`).push()
+    const goldRef = db.ref(`users/${userId}/portfolio/gold`)
+    // Replay-safe: a retry of the same intent (requestId) returns the stored holding.
+    const holdingKey = requestId
+      ? `gld_${createHash('sha256').update(`${userId}\0${requestId}`).digest('hex').slice(0, 40)}`
+      : null
+    if (holdingKey) {
+      const priorSnap = await goldRef.child(holdingKey).get()
+      if (priorSnap.exists())
+        return NextResponse.json({ success: true, data: priorSnap.val() }, { status: 201 })
+    }
+    const newRef = holdingKey ? goldRef.child(holdingKey) : goldRef.push()
 
     const holding: Record<string, unknown> = {
       id:             newRef.key!,

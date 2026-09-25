@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { createHash } from 'node:crypto'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
@@ -32,7 +33,7 @@ export async function POST(request: Request) {
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
   try {
     const body = await request.json()
-    const { seri, type, nominal, annualRate, taxRate, tenorMonths, startDate, notes } = body
+    const { seri, type, nominal, annualRate, taxRate, tenorMonths, startDate, notes, requestId } = body
     if (!seri || !nominal || !annualRate || !tenorMonths || !startDate)
       return NextResponse.json({ success: false, error: 'Semua field wajib diisi' }, { status: 400 })
 
@@ -44,7 +45,17 @@ export async function POST(request: Request) {
     const { grossReturn, taxAmount, netReturn, totalFinal } = calcSBN(parsedNominal, parsedRate, parsedTenor, parsedTaxRate)
 
     const db     = getAdminDatabase()
-    const newRef = db.ref(`users/${userId}/portfolio/sbn`).push()
+    const sbnRef = db.ref(`users/${userId}/portfolio/sbn`)
+    // Replay-safe: a retry of the same intent (requestId) returns the stored holding.
+    const holdingKey = requestId
+      ? `sbn_${createHash('sha256').update(`${userId}\0${requestId}`).digest('hex').slice(0, 40)}`
+      : null
+    if (holdingKey) {
+      const priorSnap = await sbnRef.child(holdingKey).get()
+      if (priorSnap.exists())
+        return NextResponse.json({ success: true, data: priorSnap.val() }, { status: 201 })
+    }
+    const newRef = holdingKey ? sbnRef.child(holdingKey) : sbnRef.push()
     const holding: SBNHolding = {
       id: newRef.key!, userId,
       seri: seri.toUpperCase(),

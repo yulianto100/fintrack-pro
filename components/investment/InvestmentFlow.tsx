@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback, useMemo } from 'react'
+import { useState, useCallback, useMemo, useRef } from 'react'
 import { motion, AnimatePresence }         from 'framer-motion'
 import { X, ArrowRight, Check, TrendingUp, AlertCircle } from 'lucide-react'
 import { WalletSelectorStep }              from './WalletSelectorStep'
@@ -102,6 +102,10 @@ export function InvestmentFlow({
   // Derived
   const [saving, setSaving] = useState(false)
 
+  // Intent-scoped idempotency key — a retry of the same investment reuses it
+  // (no duplicate holding); a fresh flow gets a new one after each success.
+  const investRequestIdRef = useRef(crypto.randomUUID())
+
   const parsedAmount = useMemo(
     () => parseInt(amount.replace(/\./g, '').replace(',', ''), 10) || 0,
     [amount]
@@ -182,7 +186,7 @@ export function InvestmentFlow({
       // 1. Create investment record (same endpoint as Portfolio)
       const investRes  = await fetch(ENDPOINT[investType], {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, requestId: investRequestIdRef.current }),
       })
       const investJson = await investRes.json()
       if (!investJson.success) throw new Error(investJson.error || 'Gagal menyimpan investasi')
@@ -219,6 +223,7 @@ export function InvestmentFlow({
         window.dispatchEvent(new CustomEvent('fintrack:wallet-updated'))
       }
 
+      investRequestIdRef.current = crypto.randomUUID()
       toast.success(`Investasi ${investLabel} berhasil dicatat! ✓`)
       onSuccess?.()
       onClose()

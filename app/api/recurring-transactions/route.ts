@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { createHash } from 'node:crypto'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
@@ -45,7 +46,7 @@ export async function POST(req: Request) {
 
   try {
     const body = await req.json()
-    const { type, amount, categoryId, categoryName, categoryIcon, wallet, walletAccountId, description, frequency } = body
+    const { type, amount, categoryId, categoryName, categoryIcon, wallet, walletAccountId, description, frequency, requestId } = body
 
     if (!type || amount === undefined || !categoryId || !wallet || !description || !frequency) {
       return NextResponse.json({ success: false, error: 'Missing required fields' }, { status: 400 })
@@ -59,7 +60,17 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Jumlah tidak valid' }, { status: 400 })
 
     const db = getAdminDatabase()
-    const ref = db.ref(`users/${session.user.id}/recurringTransactions`).push()
+    const recRef = db.ref(`users/${session.user.id}/recurringTransactions`)
+    // Replay-safe: a retry of the same intent (requestId) returns the stored schedule.
+    const recKey = requestId
+      ? `rec_${createHash('sha256').update(`${session.user.id}\0${requestId}`).digest('hex').slice(0, 40)}`
+      : null
+    if (recKey) {
+      const priorSnap = await recRef.child(recKey).get()
+      if (priorSnap.exists())
+        return NextResponse.json({ success: true, data: { ...(priorSnap.val() as Record<string, unknown>), id: recKey } }, { status: 201 })
+    }
+    const ref = recKey ? recRef.child(recKey) : recRef.push()
 
     const now = new Date().toISOString()
     const item: Omit<RecurringTransaction, 'id'> = {

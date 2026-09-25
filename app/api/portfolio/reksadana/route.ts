@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { createHash } from 'node:crypto'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
@@ -30,12 +31,22 @@ export async function POST(request: Request) {
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
   try {
     const body = await request.json()
-    const { productName, manager, type, unit, buyNAV, currentNAV, buyDate, notes } = body
+    const { productName, manager, type, unit, buyNAV, currentNAV, buyDate, notes, requestId } = body
     if (!productName || !unit || !buyNAV || !currentNAV)
       return NextResponse.json({ success: false, error: 'productName, unit, buyNAV, currentNAV wajib diisi' }, { status: 400 })
 
     const db     = getAdminDatabase()
-    const newRef = db.ref(`users/${userId}/portfolio/reksadana`).push()
+    const rkRef = db.ref(`users/${userId}/portfolio/reksadana`)
+    // Replay-safe: a retry of the same intent (requestId) returns the stored holding.
+    const holdingKey = requestId
+      ? `rks_${createHash('sha256').update(`${userId}\0${requestId}`).digest('hex').slice(0, 40)}`
+      : null
+    if (holdingKey) {
+      const priorSnap = await rkRef.child(holdingKey).get()
+      if (priorSnap.exists())
+        return NextResponse.json({ success: true, data: priorSnap.val() }, { status: 201 })
+    }
+    const newRef = holdingKey ? rkRef.child(holdingKey) : rkRef.push()
     const holding: ReksadanaHolding = {
       id: newRef.key!, userId,
       productName,

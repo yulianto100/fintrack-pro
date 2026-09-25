@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { createHash } from 'node:crypto'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
@@ -32,7 +33,7 @@ export async function POST(request: Request) {
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
   try {
     const body = await request.json()
-    const { symbol, lots, avgPrice, buyDate, notes } = body
+    const { symbol, lots, avgPrice, buyDate, notes, requestId } = body
     if (!symbol || !lots || !avgPrice)
       return NextResponse.json({ success: false, error: 'symbol, lots, avgPrice wajib diisi' }, { status: 400 })
 
@@ -43,7 +44,18 @@ export async function POST(request: Request) {
     // ── ALWAYS CREATE NEW ENTRY (no auto-merge) ──
     // Multiple purchases of same symbol are tracked as separate entries,
     // grouped in the UI by symbol (like gold holdings)
-    const newRef = ref.push()
+    // Replay-safe: a retry of the same intent (requestId) returns the stored
+    // holding instead of creating a duplicate.
+    const holdingKey = requestId
+      ? `stk_${createHash('sha256').update(`${userId}\0${requestId}`).digest('hex').slice(0, 40)}`
+      : null
+    if (holdingKey) {
+      const priorSnap = await ref.child(holdingKey).get()
+      if (priorSnap.exists())
+        return NextResponse.json({ success: true, data: priorSnap.val(), merged: false }, { status: 201 })
+    }
+
+    const newRef = holdingKey ? ref.child(holdingKey) : ref.push()
     const holding: StockHolding = {
       id: newRef.key!, userId,
       symbol: cleanSymbol,

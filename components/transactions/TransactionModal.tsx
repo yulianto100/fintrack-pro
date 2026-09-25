@@ -131,6 +131,7 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
   // Idempotency key for the regular add flow — the modal is mounted per open,
   // so this is fresh per intent and replayed on any retry of that intent.
   const addRequestIdRef = useRef(crypto.randomUUID())
+  const recurringRequestIdRef = useRef(crypto.randomUUID())
   const lookupDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
@@ -514,8 +515,10 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
             wallet, walletAccountId: walletAccountId || undefined,
             description: description || '',
             frequency: recurringFrequency,
+            requestId: recurringRequestIdRef.current,
           }),
         })
+        recurringRequestIdRef.current = crypto.randomUUID()
         toast.success('Transaksi berulang dibuat! 🔁')
       }
 

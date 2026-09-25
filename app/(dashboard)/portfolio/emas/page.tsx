@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useApiList } from '@/hooks/useApiData'
 import { useGoldPrices } from '@/hooks/usePrices'
@@ -207,6 +207,9 @@ export default function EmasPage() {
   const { prices, lastUpdated, isLive, refetch: refetchPrices } = useGoldPrices()
 
   const [showAdd,  setShowAdd ] = useState(false)
+  // Intent-scoped idempotency key — retry of the same save replays it;
+  // regenerated after every success so a new intent gets a fresh id.
+  const addRequestIdRef = useRef(crypto.randomUUID())
   const [saving,   setSaving  ] = useState(false)
   const [form,     setForm    ] = useState({
     grams: '', source: 'antam' as GoldSource, goldType: 'fisik' as GoldType,
@@ -308,6 +311,7 @@ export default function EmasPage() {
       if (form.buyPrice && parseFloat(form.buyPrice) > 0) {
         payload.buyPrice = form.buyPrice
       }
+      payload.requestId = addRequestIdRef.current
 
       const res  = await fetch('/api/portfolio/gold', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -316,6 +320,7 @@ export default function EmasPage() {
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
       toast.success('Emas berhasil ditambahkan! ✓')
+      addRequestIdRef.current = crypto.randomUUID()
       setShowAdd(false)
       setForm({ grams:'', source:'antam', goldType:'fisik', buyPrice:'', buyDate: new Date().toISOString().split('T')[0], notes:'' })
       refetch()

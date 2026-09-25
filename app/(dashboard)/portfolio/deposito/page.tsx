@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useEffect, useCallback } from 'react'
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useApiList } from '@/hooks/useApiData'
@@ -50,6 +50,9 @@ export default function DepositoPage() {
   const { hidden } = useBalanceVisibility()
   const MASKED = '••••••'
   const [showAdd,     setShowAdd    ] = useState(false)
+  // Intent-scoped idempotency key — retry of the same save replays it;
+  // regenerated after every success so a new intent gets a fresh id.
+  const addRequestIdRef = useRef(crypto.randomUUID())
   const [showHistory, setShowHistory] = useState(false)
   const [saving,      setSaving     ] = useState(false)
   const [form, setForm] = useState({
@@ -136,7 +139,7 @@ export default function DepositoPage() {
     }
     setSaving(true)
     try {
-      const payload: Record<string, unknown> = { ...form }
+      const payload: Record<string, unknown> = { ...form, requestId: addRequestIdRef.current }
       if (targetWallet)           payload.targetWallet            = targetWallet
       if (targetWalletAccountId)  payload.targetWalletAccountId  = targetWalletAccountId
       const accountName = walletAccounts.find(a => a.id === targetWalletAccountId)?.name
@@ -149,6 +152,7 @@ export default function DepositoPage() {
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
       toast.success('Deposito berhasil ditambahkan! ✓')
+      addRequestIdRef.current = crypto.randomUUID()
       setShowAdd(false)
       refetch()
       setForm({ bankName: '', nominal: '', interestRate: '', tenorMonths: '', startDate: new Date().toISOString().split('T')[0], notes: '' })

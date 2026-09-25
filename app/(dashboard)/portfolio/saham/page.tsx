@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useApiList } from '@/hooks/useApiData'
 import { useStockPrices } from '@/hooks/usePrices'
@@ -75,6 +75,9 @@ export default function SahamPage() {
   const [showAdd, setShowAdd] = useState(false)
   const [saving,  setSaving ] = useState(false)
   const [errors,  setErrors ] = useState<Record<string, string>>({})
+  // Intent-scoped idempotency key — retry of the same save replays it;
+  // regenerated after every success so a new intent gets a fresh id.
+  const addRequestIdRef = useRef(crypto.randomUUID())
   const [form,    setForm   ] = useState({
     symbol: '', lots: '', avgPrice: '', buyDate: '', sekuritas: '',
   })
@@ -114,13 +117,14 @@ export default function SahamPage() {
     try {
       const res  = await fetch('/api/portfolio/stocks', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, notes: form.sekuritas }),
+        body: JSON.stringify({ ...form, notes: form.sekuritas, requestId: addRequestIdRef.current }),
       })
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
       toast.success(json.merged
         ? `${form.symbol.toUpperCase()} sudah ada — lot & avg price diupdate! ✓`
         : 'Saham berhasil ditambahkan! ✓')
+      addRequestIdRef.current = crypto.randomUUID()
       setShowAdd(false); refetch()
       setForm({ symbol: '', lots: '', avgPrice: '', buyDate: '', sekuritas: '' })
     } catch { toast.error('Gagal menambahkan saham') }

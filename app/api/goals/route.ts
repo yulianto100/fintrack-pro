@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { createHash } from 'node:crypto'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
@@ -29,10 +30,20 @@ export async function POST(request: Request) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
   try {
-    const { title, targetAmount, icon, color } = await request.json()
+    const { title, targetAmount, icon, color, requestId } = await request.json()
     if (!title || !targetAmount) return NextResponse.json({ success: false, error: 'title & targetAmount required' }, { status: 400 })
     const db = getAdminDatabase()
-    const ref = db.ref(`users/${userId}/goals`).push()
+    const goalsRef = db.ref(`users/${userId}/goals`)
+    // Replay-safe: a retry of the same intent (requestId) returns the stored goal.
+    const goalKey = requestId
+      ? `gol_${createHash('sha256').update(`${userId}\0${requestId}`).digest('hex').slice(0, 40)}`
+      : null
+    if (goalKey) {
+      const priorSnap = await goalsRef.child(goalKey).get()
+      if (priorSnap.exists())
+        return NextResponse.json({ success: true, data: priorSnap.val() }, { status: 201 })
+    }
+    const ref = goalKey ? goalsRef.child(goalKey) : goalsRef.push()
     const goal: Goal = {
       id: ref.key!, userId, title,
       targetAmount: Number(targetAmount),

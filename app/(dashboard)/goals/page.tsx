@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useCallback, useEffect, Suspense } from 'react'
+import { useState, useMemo, useCallback, useEffect, useRef, Suspense } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { useApiList } from '@/hooks/useApiData'
@@ -48,6 +48,9 @@ function GoalsContent() {
 
   // Goals state
   const [showAddGoal, setShowAddGoal]   = useState(false)
+  // Intent-scoped idempotency key — retry of the same save replays it;
+  // regenerated after every success so a new intent gets a fresh id.
+  const addRequestIdRef = useRef(crypto.randomUUID())
   const [showTopUp,   setShowTopUp]     = useState<Goal | null>(null)
   const [topUpAmount, setTopUpAmount]   = useState('')
   const [savingGoal,  setSavingGoal]    = useState(false)
@@ -84,12 +87,13 @@ function GoalsContent() {
     try {
       const res  = await fetch('/api/goals', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...goalForm, targetAmount: Number(goalForm.targetAmount) }),
+        body: JSON.stringify({ ...goalForm, targetAmount: Number(goalForm.targetAmount), requestId: addRequestIdRef.current }),
       })
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
       haptics.success()
       toast.success('Goal ditambahkan! 🎯')
+      addRequestIdRef.current = crypto.randomUUID()
       setShowAddGoal(false)
       setGoalForm({ title: '', targetAmount: '', icon: '🎯', color: '#22C55E' })
       refetchGoals()

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { createHash } from 'node:crypto'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
@@ -56,7 +57,7 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json()
-    const { type, name, balance } = body
+    const { type, name, balance, requestId } = body
 
     if (!type || !['bank', 'ewallet'].includes(type))
       return NextResponse.json({ success: false, error: 'Tipe akun tidak valid (bank/ewallet)' }, { status: 400 })
@@ -65,7 +66,16 @@ export async function POST(request: Request) {
 
     const db     = getAdminDatabase()
     const ref    = db.ref(`users/${userId}/walletAccounts`)
-    const newRef = ref.push()
+    // Replay-safe: a retry of the same intent (requestId) returns the stored account.
+    const accKey = requestId
+      ? `wac_${createHash('sha256').update(`${userId}\0${requestId}`).digest('hex').slice(0, 40)}`
+      : null
+    if (accKey) {
+      const priorSnap = await ref.child(accKey).get()
+      if (priorSnap.exists())
+        return NextResponse.json({ success: true, data: priorSnap.val() }, { status: 201 })
+    }
+    const newRef = accKey ? ref.child(accKey) : ref.push()
     const now    = new Date().toISOString()
 
     const openingBalance = Number.isFinite(Number(balance)) ? Number(balance) : 0

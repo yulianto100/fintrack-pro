@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useApiList } from '@/hooks/useApiData'
 import { formatCurrency, formatNumber, formatPercent, formatDate } from '@/lib/utils'
@@ -101,6 +101,9 @@ export default function ReksadanaPage() {
   const [showAdd, setShowAdd] = useState(false)
   const [saving,  setSaving ] = useState(false)
   const [errors,  setErrors ] = useState<Record<string, string>>({})
+  // Intent-scoped idempotency key — retry of the same save replays it;
+  // regenerated after every success so a new intent gets a fresh id.
+  const addRequestIdRef = useRef(crypto.randomUUID())
   const [form,    setForm   ] = useState(EMPTY_FORM)
 
   // ── Edit modal ──
@@ -156,11 +159,12 @@ export default function ReksadanaPage() {
       const simNAV = simulateCurrentNAV(parseFloat(form.buyNAV), form.buyDate, form.type)
       const res = await fetch('/api/portfolio/reksadana', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, currentNAV: simNAV }),
+        body: JSON.stringify({ ...form, currentNAV: simNAV, requestId: addRequestIdRef.current }),
       })
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
       toast.success('Reksadana berhasil ditambahkan! ✓')
+      addRequestIdRef.current = crypto.randomUUID()
       setShowAdd(false); refetch()
       setForm(EMPTY_FORM)
     } catch { toast.error('Gagal menambahkan reksadana') }
