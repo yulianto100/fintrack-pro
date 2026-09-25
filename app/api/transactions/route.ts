@@ -27,9 +27,12 @@ async function persistBudgetUsageNotification(
   if (!isExpenseForSummary(tx) || !tx.categoryId || !tx.date) return
 
   const month = tx.date.slice(0, 7)
+  // Plain fetch + in-memory filter — the ordered query requires `.indexOn` on
+  // /transactions/date in the RTDB rules; without it Firebase throws
+  // "Index not defined" and the notification silently never fires.
   const [budgetSnap, txSnap] = await Promise.all([
     db.ref(`users/${userId}/budgets`).get(),
-    db.ref(`users/${userId}/transactions`).orderByChild('date').startAt(`${month}-01`).endAt(`${month}-31`).get(),
+    db.ref(`users/${userId}/transactions`).get(),
   ])
   if (!budgetSnap.exists()) return
 
@@ -41,7 +44,7 @@ async function persistBudgetUsageNotification(
     ? Object.values(txSnap.val() as Record<string, Transaction>)
     : []
   const spent = transactions
-    .filter((item) => item.categoryId === matching.categoryId && isExpenseForSummary(item))
+    .filter((item) => item.date?.startsWith(month) && item.categoryId === matching.categoryId && isExpenseForSummary(item))
     .reduce((sum, item) => sum + item.amount, 0)
   const percent = (spent / matching.limitAmount) * 100
 

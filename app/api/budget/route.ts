@@ -28,9 +28,13 @@ export async function GET(request: Request) {
 
   try {
     const db          = getAdminDatabase()
+    // Plain fetch + in-memory month filter — an ordered query needs `.indexOn`
+    // on /transactions/date in the RTDB rules, and without it Firebase rejects
+    // the whole request with "Index not defined" (this endpoint returned 500
+    // for every user). Same pattern as GET /api/transactions.
     const [budgetSnap, txSnap] = await Promise.all([
       db.ref(`users/${userId}/budgets`).get(),
-      db.ref(`users/${userId}/transactions`).orderByChild('date').startAt(`${month}-01`).endAt(`${month}-31`).get(),
+      db.ref(`users/${userId}/transactions`).get(),
     ])
 
     if (!budgetSnap.exists()) return NextResponse.json({ success: true, data: [] })
@@ -42,7 +46,7 @@ export async function GET(request: Request) {
     const spentMap: Record<string, number> = {}
     if (txSnap.exists()) {
       const txs: Transaction[] = Object.values(txSnap.val())
-      txs.filter((t) => isExpenseForSummary(t)).forEach((t) => {
+      txs.filter((t) => t.date?.startsWith(month) && isExpenseForSummary(t)).forEach((t) => {
         spentMap[t.categoryId] = (spentMap[t.categoryId] || 0) + t.amount
       })
     }
