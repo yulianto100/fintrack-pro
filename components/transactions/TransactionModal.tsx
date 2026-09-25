@@ -128,6 +128,9 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
   const [toExtAccountId,  setToExtAccountId ] = useState('')
   const [toExtWalletType, setToExtWalletType] = useState('')
   const externalRequestIdRef = useRef(crypto.randomUUID())
+  // Idempotency key for the regular add flow — the modal is mounted per open,
+  // so this is fresh per intent and replayed on any retry of that intent.
+  const addRequestIdRef = useRef(crypto.randomUUID())
   const lookupDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
@@ -487,7 +490,7 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
           }
       let result
       if (isEdit) result = await updateTransaction(transaction.id, data)
-      else        result = await addTransaction(data)
+      else        result = await addTransaction({ ...data, requestId: addRequestIdRef.current } as Partial<Transaction> & { requestId: string })
 
       if (!isEdit && attachment.localFile && result?.id) {
         await uploadAttachment(attachment.localFile, result.id)

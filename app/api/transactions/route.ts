@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
@@ -121,6 +122,12 @@ export async function POST(request: Request) {
     const paymentMethod = body.paymentMethod === 'credit_card' ? 'credit_card' : 'wallet'
     const isCreditCardExpense = type === 'expense' && paymentMethod === 'credit_card'
 
+    // Idempotency: one requestId per add intent — a timeout retry (or
+    // double-submit) with the same id must not record the transaction twice.
+    const requestId = body.requestId
+    if (requestId !== undefined && (typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId)))
+      return NextResponse.json({ success: false, error: 'Request tidak valid' }, { status: 400 })
+
     // System-generated transactions (sell proceeds, maturity payouts) bypass categoryId
     const isSystemTransaction = body.isSystemTransaction === true
 
@@ -214,7 +221,16 @@ export async function POST(request: Request) {
     }
 
     const txRef  = db.ref(`users/${userId}/transactions`)
-    const newRef = txRef.push()
+    // Deterministic key when the client supplies a requestId (replay-safe).
+    const txHash = requestId
+      ? `tx_${createHash('sha256').update(`${userId}\0${requestId}`).digest('hex').slice(0, 40)}`
+      : null
+    if (txHash) {
+      const priorSnap = await db.ref(`users/${userId}/transactions/${txHash}`).get()
+      if (priorSnap.exists())
+        return NextResponse.json({ success: true, data: priorSnap.val() }, { status: 201 })
+    }
+    const newRef = txHash ? { key: txHash } : txRef.push()
 
     let categoryName = '', categoryIcon = ''
     if (categoryId && categoryId !== 'transfer') {
