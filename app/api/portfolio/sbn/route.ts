@@ -41,6 +41,12 @@ export async function POST(request: Request) {
     const parsedRate        = parseFloat(annualRate)
     const parsedTaxRate     = parseFloat(taxRate || '10')
     const parsedTenor       = parseInt(tenorMonths)
+    // NaN guard — non-numeric strings pass the truthiness check above.
+    if (!Number.isFinite(parsedNominal) || parsedNominal <= 0 ||
+        !Number.isFinite(parsedRate)    || parsedRate    <= 0 ||
+        !Number.isFinite(parsedTaxRate) || parsedTaxRate <  0 ||
+        !Number.isFinite(parsedTenor)   || parsedTenor   <= 0)
+      return NextResponse.json({ success: false, error: 'Nominal, bunga, pajak, dan tenor harus angka valid' }, { status: 400 })
     const maturityDate      = addMonthsToDateKey(startDate, parsedTenor)
     const { grossReturn, taxAmount, netReturn, totalFinal } = calcSBN(parsedNominal, parsedRate, parsedTenor, parsedTaxRate)
 

@@ -34,6 +34,14 @@ export async function POST(request: Request) {
     const { productName, manager, type, unit, buyNAV, currentNAV, buyDate, notes, requestId } = body
     if (!productName || !unit || !buyNAV || !currentNAV)
       return NextResponse.json({ success: false, error: 'productName, unit, buyNAV, currentNAV wajib diisi' }, { status: 400 })
+    // NaN guard — non-numeric strings pass the truthiness check above.
+    const parsedUnit       = parseFloat(unit)
+    const parsedBuyNAV     = parseFloat(buyNAV)
+    const parsedCurrentNAV = parseFloat(currentNAV)
+    if (!Number.isFinite(parsedUnit)       || parsedUnit       <= 0 ||
+        !Number.isFinite(parsedBuyNAV)     || parsedBuyNAV     <= 0 ||
+        !Number.isFinite(parsedCurrentNAV) || parsedCurrentNAV <= 0)
+      return NextResponse.json({ success: false, error: 'Unit & NAV harus angka lebih dari 0' }, { status: 400 })
 
     const db     = getAdminDatabase()
     const rkRef = db.ref(`users/${userId}/portfolio/reksadana`)
@@ -52,9 +60,9 @@ export async function POST(request: Request) {
       productName,
       manager:    manager    || '',
       type:       type       || 'pasar_uang',
-      unit:       parseFloat(unit),
-      buyNAV:     parseFloat(buyNAV),
-      currentNAV: parseFloat(currentNAV),
+      unit:       parsedUnit,
+      buyNAV:     parsedBuyNAV,
+      currentNAV: parsedCurrentNAV,
       buyDate:    buyDate    || new Date().toISOString().split('T')[0],
       notes:      notes      || '',
       createdAt: new Date().toISOString(),

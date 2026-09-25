@@ -41,9 +41,17 @@ export async function POST(request: Request) {
             targetWallet, targetWalletAccountId, targetWalletAccountName, requestId } = body
     if (!bankName || !nominal || !interestRate || !tenorMonths || !startDate)
       return NextResponse.json({ success: false, error: 'Semua field wajib diisi' }, { status: 400 })
+    // NaN guard — non-numeric strings pass the truthiness check above.
+    const parsedNominal   = parseFloat(nominal)
+    const parsedRate      = parseFloat(interestRate)
+    const parsedTenor     = parseInt(tenorMonths)
+    if (!Number.isFinite(parsedNominal) || parsedNominal <= 0 ||
+        !Number.isFinite(parsedRate)    || parsedRate    <= 0 ||
+        !Number.isFinite(parsedTenor)   || parsedTenor   <= 0)
+      return NextResponse.json({ success: false, error: 'Nominal, bunga, dan tenor harus angka lebih dari 0' }, { status: 400 })
 
     const { maturityDate, finalValue, totalInterest } = calculateDepositMaturity(
-      parseFloat(nominal), parseFloat(interestRate), parseInt(tenorMonths), startDate
+      parsedNominal, parsedRate, parsedTenor, startDate
     )
     const db     = getAdminDatabase()
     const ref    = db.ref(`users/${userId}/portfolio/deposits`)
@@ -59,8 +67,8 @@ export async function POST(request: Request) {
     const newRef = holdingKey ? ref.child(holdingKey) : ref.push()
     const deposit: Deposit = {
       id: newRef.key!, userId, bankName,
-      nominal: parseFloat(nominal), interestRate: parseFloat(interestRate),
-      tenorMonths: parseInt(tenorMonths), startDate, maturityDate, finalValue, totalInterest,
+      nominal: parsedNominal, interestRate: parsedRate,
+      tenorMonths: parsedTenor, startDate, maturityDate, finalValue, totalInterest,
       status: 'active', notes: notes || '', notificationSent: {},
       ...(targetWallet             && { targetWallet }),
       ...(targetWalletAccountId   && { targetWalletAccountId }),
@@ -88,6 +96,12 @@ export async function PATCH(request: Request) {
     const parsedInterestRate = interestRate !== undefined ? parseFloat(interestRate) : undefined
     const parsedTenorMonths  = tenorMonths  !== undefined ? parseInt(tenorMonths)    : undefined
 
+    if (parsedNominal      !== undefined && (!Number.isFinite(parsedNominal)      || parsedNominal      <= 0))
+      return NextResponse.json({ success: false, error: 'Nominal tidak valid' }, { status: 400 })
+    if (parsedInterestRate !== undefined && (!Number.isFinite(parsedInterestRate) || parsedInterestRate <= 0))
+      return NextResponse.json({ success: false, error: 'Bunga tidak valid' }, { status: 400 })
+    if (parsedTenorMonths  !== undefined && (!Number.isFinite(parsedTenorMonths)  || parsedTenorMonths  <= 0))
+      return NextResponse.json({ success: false, error: 'Tenor tidak valid' }, { status: 400 })
     if (parsedNominal      !== undefined) updates.nominal      = parsedNominal
     if (parsedInterestRate !== undefined) updates.interestRate = parsedInterestRate
     if (parsedTenorMonths  !== undefined) updates.tenorMonths  = parsedTenorMonths

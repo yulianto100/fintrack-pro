@@ -36,6 +36,12 @@ export async function POST(request: Request) {
     const { symbol, lots, avgPrice, buyDate, notes, requestId } = body
     if (!symbol || !lots || !avgPrice)
       return NextResponse.json({ success: false, error: 'symbol, lots, avgPrice wajib diisi' }, { status: 400 })
+    // NaN guard — parseFloat('abc') is NaN and `NaN <= 0` is false, so the old
+    // check let non-numeric input through and stored NaN permanently.
+    const parsedLots     = parseInt(lots)
+    const parsedAvgPrice = parseFloat(avgPrice)
+    if (!Number.isFinite(parsedLots) || parsedLots <= 0 || !Number.isFinite(parsedAvgPrice) || parsedAvgPrice <= 0)
+      return NextResponse.json({ success: false, error: 'Lot & harga rata-rata harus angka lebih dari 0' }, { status: 400 })
 
     const db          = getAdminDatabase()
     const ref         = db.ref(`users/${userId}/portfolio/stocks`)
@@ -59,7 +65,7 @@ export async function POST(request: Request) {
     const holding: StockHolding = {
       id: newRef.key!, userId,
       symbol: cleanSymbol,
-      lots: parseInt(lots), avgPrice: parseFloat(avgPrice),
+      lots: parsedLots, avgPrice: parsedAvgPrice,
       buyDate: buyDate || new Date().toISOString().split('T')[0],
       notes: notes || '',
       realizedProfit: 0,

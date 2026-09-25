@@ -35,7 +35,9 @@ export async function POST(request: Request) {
     const body = await request.json()
     const { grams, source, goldType, buyPrice, buyDate, notes, requestId } = body
 
-    if (!grams || parseFloat(grams) <= 0)
+    const parsedGrams = parseFloat(grams)
+    // NaN guard — NaN <= 0 is false, so 'abc' would slip through.
+    if (!grams || !Number.isFinite(parsedGrams) || parsedGrams <= 0)
       return NextResponse.json({ success: false, error: 'Jumlah gram harus lebih dari 0' }, { status: 400 })
     if (!source)
       return NextResponse.json({ success: false, error: 'Provider wajib dipilih' }, { status: 400 })
@@ -56,7 +58,7 @@ export async function POST(request: Request) {
     const holding: Record<string, unknown> = {
       id:             newRef.key!,
       userId,
-      grams:          parseFloat(grams),
+      grams:          parsedGrams,
       source,
       goldType:       goldType || 'fisik',
       buyDate:        buyDate  || new Date().toISOString().split('T')[0],
