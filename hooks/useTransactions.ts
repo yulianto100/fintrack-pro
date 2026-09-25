@@ -11,8 +11,10 @@ export type TransactionSortBy = 'date_desc' | 'date_asc' | 'amount_desc' | 'amou
 
 function getInitialSort(): TransactionSortBy {
   if (typeof window === 'undefined') return 'date_desc'
-  const saved = window.localStorage.getItem('finuvo:tx-sort')
-  if (saved === 'date_asc' || saved === 'amount_desc' || saved === 'amount_asc') return saved
+  try {
+    const saved = window.localStorage.getItem('finuvo:tx-sort')
+    if (saved === 'date_asc' || saved === 'amount_desc' || saved === 'amount_asc') return saved
+  } catch { /* storage disabled */ }
   return 'date_desc'
 }
 
@@ -40,7 +42,7 @@ export function useTransactions() {
   const [sortBy, setSortBy] = useState<TransactionSortBy>(getInitialSort)
 
   useEffect(() => {
-    window.localStorage.setItem('finuvo:tx-sort', sortBy)
+    try { window.localStorage.setItem('finuvo:tx-sort', sortBy) } catch { /* storage disabled */ }
   }, [sortBy])
 
   const filteredTransactions = useMemo(() => {

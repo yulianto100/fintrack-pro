@@ -5,12 +5,21 @@ import { applyAccent, getStoredAccent } from '@/lib/accent'
 
 const STORAGE_KEY = 'finuvo_theme'
 
+// localStorage can throw (Safari private mode, storage disabled, quota) —
+// an uncaught throw here would blank the whole dashboard.
+function readStoredTheme(): string | null {
+  try { return readStoredTheme() } catch { return null }
+}
+function writeStoredTheme(value: string): void {
+  try { writeStoredTheme(value) } catch { /* storage disabled */ }
+}
+
 export function useDarkMode() {
   const [isDark, setIsDark] = useState<boolean>(false)
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
-    const stored = localStorage.getItem(STORAGE_KEY)
+    const stored = readStoredTheme()
     const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
     const dark = stored ? stored === 'dark' : prefersDark
     setIsDark(dark)
@@ -25,7 +34,7 @@ export function useDarkMode() {
     // Listen for OS theme change
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
     const onChange = (e: MediaQueryListEvent) => {
-      if (localStorage.getItem(STORAGE_KEY)) return // user has explicit choice
+      if (readStoredTheme()) return // user has explicit choice
       setIsDark(e.matches)
       document.documentElement.classList.toggle('dark', e.matches)
     }
@@ -36,7 +45,7 @@ export function useDarkMode() {
   const toggle = useCallback(() => {
     setIsDark((prev) => {
       const next = !prev
-      localStorage.setItem(STORAGE_KEY, next ? 'dark' : 'light')
+      writeStoredTheme(next ? 'dark' : 'light')
       if (next) {
         document.documentElement.classList.add('dark')
       } else {
@@ -49,7 +58,7 @@ export function useDarkMode() {
 
   const setDark = useCallback((dark: boolean) => {
     setIsDark(dark)
-    localStorage.setItem(STORAGE_KEY, dark ? 'dark' : 'light')
+    writeStoredTheme(dark ? 'dark' : 'light')
     if (dark) {
       document.documentElement.classList.add('dark')
     } else {

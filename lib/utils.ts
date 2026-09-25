@@ -154,22 +154,31 @@ export function calcProfitLoss(currentValue: number, costBasis: number) {
 // ---- LOCAL STORAGE (client-side caching) ----
 export function setCache(key: string, data: unknown, ttlSeconds = 30): void {
   if (typeof window === 'undefined') return
-  localStorage.setItem(key, JSON.stringify({
-    data,
-    expiresAt: Date.now() + ttlSeconds * 1000,
-  }))
+  try {
+    localStorage.setItem(key, JSON.stringify({
+      data,
+      expiresAt: Date.now() + ttlSeconds * 1000,
+    }))
+  } catch { /* storage full/disabled — cache is best-effort */ }
 }
 
 export function getCache<T>(key: string): T | null {
   if (typeof window === 'undefined') return null
-  const item = localStorage.getItem(key)
-  if (!item) return null
-  const { data, expiresAt } = JSON.parse(item)
-  if (Date.now() > expiresAt) {
-    localStorage.removeItem(key)
+  try {
+    const item = localStorage.getItem(key)
+    if (!item) return null
+    const { data, expiresAt } = JSON.parse(item)
+    if (Date.now() > expiresAt) {
+      localStorage.removeItem(key)
+      return null
+    }
+    return data as T
+  } catch {
+    // Corrupted or foreign value under our key — drop it instead of
+    // crashing every caller (this used to throw an uncaught SyntaxError).
+    try { localStorage.removeItem(key) } catch { /* noop */ }
     return null
   }
-  return data as T
 }
 
 // ---- COLOR HELPERS ----
