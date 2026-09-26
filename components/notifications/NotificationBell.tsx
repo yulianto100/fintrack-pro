@@ -1,6 +1,7 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { motion } from 'framer-motion'
 import { Bell } from 'lucide-react'
 import { useApiList } from '@/hooks/useApiData'
@@ -9,8 +10,18 @@ import type { Notification } from '@/types'
 
 export function NotificationBell() {
   const [open, setOpen] = useState(false)
+  const [mounted, setMounted] = useState(false)
   const { data: notifications } = useApiList<Notification>('/api/notifications', { refreshMs: 30000 })
   const unread = notifications.filter((notification) => !notification.read).length
+
+  // The bell lives inside <header>, which applies `backdrop-filter` for the
+  // glass effect. A backdrop-filter (like transform/filter) turns the header
+  // into the containing block for `position: fixed` descendants — the drawer
+  // and its backdrop were being clamped to the header's own box (~nav height)
+  // instead of the viewport, so the panel appeared cut off after the filter
+  // chips and the dark backdrop only covered the header strip. Render both
+  // through a portal on <body> so they escape the header's containing block.
+  useEffect(() => { setMounted(true) }, [])
 
   return (
     <>
@@ -32,7 +43,10 @@ export function NotificationBell() {
           </span>
         )}
       </motion.button>
-      <NotificationCenter open={open} onClose={() => setOpen(false)} />
+      {mounted && createPortal(
+        <NotificationCenter open={open} onClose={() => setOpen(false)} />,
+        document.body,
+      )}
     </>
   )
 }
