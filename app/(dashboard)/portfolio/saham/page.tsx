@@ -12,6 +12,7 @@ import { useBalanceVisibility } from '@/hooks/useBalanceVisibility'
 import toast from 'react-hot-toast'
 import { toastConfirm } from '@/lib/toast-undo'
 import { EmptyHint } from '@/components/shared/EmptyHint'
+import { NumberPop } from '@/components/shared/NumberPop'
 import { SkeletonCard } from '@/components/shared/Skeleton'
 
 // ─── Tiny helpers ────────────────────────────────────────────────────────────
@@ -342,7 +343,7 @@ export default function SahamPage() {
                   <div className="flex items-center gap-2">
                     <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Harga kini</p>
                     <p className="text-xs font-bold font-mono" style={{ color: 'var(--blue)', letterSpacing: hidden ? 1 : 'normal' }}>
-                      {pricesLoading ? '—' : hidden ? MASKED : formatCurrency(currentPrice)}
+                      {pricesLoading ? '—' : hidden ? MASKED : <NumberPop value={formatCurrency(currentPrice)} />}
                     </p>
                     {stockData && (
                       <div className="flex items-center gap-0.5">

@@ -13,6 +13,7 @@ import { useCountUp } from '@/hooks/useCountUp'
 import toast from 'react-hot-toast'
 import { toastConfirm } from '@/lib/toast-undo'
 import { EmptyHint } from '@/components/shared/EmptyHint'
+import { NumberPop } from '@/components/shared/NumberPop'
 import { SkeletonCard } from '@/components/shared/Skeleton'
 import { todayDateKey } from '@/lib/date-key'
 
@@ -161,7 +162,7 @@ function PriceCard({ source, price, selected, onClick, history = [] }: {
         <div>
           <p className="text-[9px] font-semibold uppercase tracking-[0.08em]" style={{ color: 'var(--text-muted)' }}>Buyback</p>
           <p className="text-sm font-bold font-mono leading-tight" style={{ color: cfg.color }}>
-            {formatCurrency(price.sellPrice)}
+            <NumberPop value={formatCurrency(price.sellPrice)} />
           </p>
         </div>
         <MiniSparkline values={history} color={cfg.color} />
@@ -171,7 +172,7 @@ function PriceCard({ source, price, selected, onClick, history = [] }: {
         <div className="flex justify-between items-center">
           <p className="text-[9px] font-medium" style={{ color: 'var(--text-muted)' }}>Harga beli</p>
           <p className="text-[11px] font-semibold font-mono" style={{ color: 'var(--text-primary)' }}>
-            {formatCurrency(price.buyPrice)}
+            <NumberPop value={formatCurrency(price.buyPrice)} />
           </p>
         </div>
         <div className="flex justify-between items-center">
