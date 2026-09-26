@@ -27,6 +27,24 @@ export function calculateWalletBalance(
   return balance
 }
 
+// Balance available when EDITING an existing transaction: the edited row is
+// replaced by the new version, so it must be excluded from the ledger before
+// the new amount is validated (otherwise the old amount inflates the result).
+export function availableBalanceForEdit(
+  transactions: Transaction[],
+  editedId: string,
+  wallet: WalletType,
+  accountId?: string,
+  openingBalance = 0,
+): number {
+  return calculateWalletBalance(
+    transactions.filter((tx) => tx.id !== editedId),
+    wallet,
+    accountId,
+    openingBalance,
+  )
+}
+
 export function inferOpeningBalance(
   transactions: Transaction[],
   wallet: WalletType,

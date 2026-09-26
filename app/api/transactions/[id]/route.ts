@@ -3,7 +3,8 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase, getAdminStorageBucket } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
-import type { Transaction } from '@/types'
+import { availableBalanceForEdit, inferOpeningBalance } from '@/lib/wallet-balance'
+import type { Transaction, WalletType } from '@/types'
 import { isValidDateKey, safeNum } from '@/lib/utils'
 
 async function getUserId(): Promise<string | null> {
@@ -88,6 +89,46 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (body.creditCardId === null || typeof body.creditCardId === 'string')
       updatePayload.creditCardId = body.creditCardId
     if (typeof body.creditCardName === 'string') updatePayload.creditCardName = body.creditCardName
+
+    // ── BALANCE VALIDATION (same contract as POST) ────────────────────────────
+    // Editing the amount (or the funding account) can push a wallet negative.
+    // POST rejects that with "Saldo tidak cukup", but PATCH skipped the check —
+    // an expense of 15rb edited to 100jt silently produced a -91jt balance.
+    // Recompute the balance as if the edited row did not exist (it is replaced
+    // by the new version) and compare against the new amount.
+    const checksBalance =
+      (resolvedType === 'expense' || resolvedType === 'transfer') && !isCreditCardEdit
+    if (checksBalance) {
+      const nextWallet = (typeof updatePayload.wallet === 'string' ? updatePayload.wallet : original.wallet) as WalletType
+      const rawAccountId = updatePayload.walletAccountId !== undefined ? updatePayload.walletAccountId : original.walletAccountId
+      const nextAccountId = typeof rawAccountId === 'string' && rawAccountId ? rawAccountId : undefined
+      const nextAmount = updatePayload.amount !== undefined ? safeNum(updatePayload.amount) : safeNum(original.amount)
+
+      const allSnap = await db.ref(`users/${userId}/transactions`).get()
+      const allTx: Transaction[] = allSnap.exists() ? Object.values(allSnap.val() as Record<string, Transaction>) : []
+
+      let opening = 0
+      if (nextAccountId) {
+        const accSnap = await db.ref(`users/${userId}/walletAccounts/${nextAccountId}`).get()
+        if (!accSnap.exists())
+          return NextResponse.json({ success: false, error: 'Akun wallet tidak valid' }, { status: 400 })
+        const account = accSnap.val() as { type?: string; balance?: number; openingBalance?: number }
+        if (account.type !== nextWallet)
+          return NextResponse.json({ success: false, error: 'Akun wallet tidak sesuai tipe wallet' }, { status: 400 })
+        opening = Number.isFinite(account.openingBalance)
+          ? Number(account.openingBalance)
+          : inferOpeningBalance(allTx, nextWallet, nextAccountId, account)
+      }
+
+      const available = availableBalanceForEdit(allTx, (await params).id, nextWallet, nextAccountId, opening)
+      if (available < nextAmount) {
+        return NextResponse.json({
+          success: false,
+          error: `Saldo tidak cukup. Saldo tersedia: Rp ${available.toLocaleString('id-ID')}`,
+          currentBalance: available,
+        }, { status: 400 })
+      }
+    }
     if (Array.isArray(body.tags)) updatePayload.tags = body.tags.filter((t: unknown) => typeof t === 'string')
 
     // Resolve categoryName & categoryIcon when categoryId changes

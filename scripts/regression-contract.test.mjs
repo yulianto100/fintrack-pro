@@ -173,3 +173,32 @@ test('deposit rules accept zero interest and reject only non-numeric/negative va
     rmSync(output, { recursive: true, force: true })
   }
 })
+
+
+test('editing a transaction validates balance against the ledger without the edited row', () => {
+  const output = mkdtempSync(join(tmpdir(), 'fintrack-edit-'))
+  try {
+    execFileSync('node_modules/.bin/tsc', [
+      'lib/wallet-balance.ts', 'lib/transaction-rules.ts', 'types/index.ts',
+      '--module', 'commonjs', '--target', 'es2022', '--skipLibCheck',
+      '--esModuleInterop', '--outDir', output, '--rootDir', '.',
+    ])
+    const require = createRequire(import.meta.url)
+    const { availableBalanceForEdit } = require(join(output, 'lib/wallet-balance.js'))
+    // Ledger: 100 in, one 15 expense being edited, one 20 expense staying.
+    const tx = [
+      { id: 'in',   type: 'income',  amount: 100, wallet: 'bank', walletAccountId: 'a' },
+      { id: 'edit', type: 'expense', amount: 15,  wallet: 'bank', walletAccountId: 'a' },
+      { id: 'keep', type: 'expense', amount: 20,  wallet: 'bank', walletAccountId: 'a' },
+    ]
+    // Excluding the edited row: 100 - 20 = 80 available for the new amount.
+    assert.equal(availableBalanceForEdit(tx, 'edit', 'bank', 'a'), 80)
+    // Editing it to 100 must be rejected (100 > 80); editing to 50 must pass.
+    assert.equal(availableBalanceForEdit(tx, 'edit', 'bank', 'a') < 100, true)
+    assert.equal(availableBalanceForEdit(tx, 'edit', 'bank', 'a') >= 50, true)
+    // Without the exclusion the old amount would inflate availability to 95.
+    assert.notEqual(availableBalanceForEdit(tx, 'edit', 'bank', 'a'), 95)
+  } finally {
+    rmSync(output, { recursive: true, force: true })
+  }
+})
