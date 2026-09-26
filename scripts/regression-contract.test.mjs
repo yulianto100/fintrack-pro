@@ -202,3 +202,43 @@ test('editing a transaction validates balance against the ledger without the edi
     rmSync(output, { recursive: true, force: true })
   }
 })
+
+
+test('loan wallet resolves from the account type, not a hardcoded cash default', () => {
+  const output = mkdtempSync(join(tmpdir(), 'fintrack-loan-'))
+  try {
+    execFileSync('node_modules/.bin/tsc', [
+      'lib/loan-rules.ts', 'lib/safe-num.ts', 'types/index.ts',
+      '--module', 'commonjs', '--target', 'es2022', '--skipLibCheck',
+      '--esModuleInterop', '--outDir', output, '--rootDir', '.',
+    ])
+    const require = createRequire(import.meta.url)
+    const { resolveLoanWallet, recalcLoanAfterEdit } = require(join(output, 'lib/loan-rules.js'))
+
+    // The UI sends no `wallet` field — the account type must win. A bank
+    // account with the old 'cash' default was the live 500/400 bug.
+    assert.equal(resolveLoanWallet(undefined, 'bank'), 'bank')
+    assert.equal(resolveLoanWallet(undefined, 'ewallet'), 'ewallet')
+    assert.equal(resolveLoanWallet('cash', 'bank'), 'bank')
+    // No account (plain cash) → fall back to the body, then 'cash'.
+    assert.equal(resolveLoanWallet(undefined, undefined), 'cash')
+    assert.equal(resolveLoanWallet('ewallet', undefined), 'ewallet')
+    assert.equal(resolveLoanWallet('garbage', undefined), 'cash')
+
+    // Editing the principal recalculates remaining + status.
+    const r1 = recalcLoanAfterEdit(1_000_000, 500_000, undefined, '2026-09-26')
+    assert.equal(r1.remainingAmount, 500_000)
+    assert.equal(r1.status, 'active')
+    // Principal lowered to exactly the paid amount → paid.
+    const r2 = recalcLoanAfterEdit(500_000, 500_000, undefined, '2026-09-26')
+    assert.equal(r2.remainingAmount, 0)
+    assert.equal(r2.status, 'paid')
+    // Due date in the past → overdue; written_off survives edits.
+    const r3 = recalcLoanAfterEdit(1_000_000, 0, '2026-09-01', '2026-09-26')
+    assert.equal(r3.status, 'overdue')
+    const r4 = recalcLoanAfterEdit(1_000_000, 0, '2026-09-01', '2026-09-26', 'written_off')
+    assert.equal(r4.status, 'written_off')
+  } finally {
+    rmSync(output, { recursive: true, force: true })
+  }
+})

@@ -4,7 +4,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
-import type { Loan, LoanPayment, Transaction, WalletAccount } from '@/types'
+import type { Loan, LoanPayment, Transaction, WalletAccount, WalletType } from '@/types'
 import { todayDateKey } from '@/lib/date-key'
 import { safeNum } from '@/lib/utils'
 
@@ -80,12 +80,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (remaining <= 0) return NextResponse.json({ success: false, error: 'Piutang sudah lunas' }, { status: 400 })
     if (amount > remaining) return NextResponse.json({ success: false, error: `Maksimal pembayaran Rp ${remaining.toLocaleString('id-ID')}` }, { status: 400 })
 
+    // The destination account's type is the source of truth for `wallet` —
+    // the UI sends only walletAccountId, so the 'cash' default rejected every
+    // bank/e-wallet repayment with 'Tipe akun tujuan tidak sesuai'.
     let walletAccount: WalletAccount | null = null
+    let resolvedWallet: WalletType = wallet as WalletType
     if (walletAccountId) {
       const accSnap = await db.ref(`users/${userId}/walletAccounts/${walletAccountId}`).get()
       if (!accSnap.exists()) return NextResponse.json({ success: false, error: 'Akun tujuan tidak ditemukan' }, { status: 400 })
       walletAccount = accSnap.val() as WalletAccount
-      if (walletAccount.type !== wallet) return NextResponse.json({ success: false, error: 'Tipe akun tujuan tidak sesuai' }, { status: 400 })
+      resolvedWallet = walletAccount.type
     }
 
     const now = new Date().toISOString()
@@ -114,7 +118,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       loanId: (await params).id,
       amount,
       paymentDate,
-      wallet,
+      wallet: resolvedWallet,
       ...(walletAccountId && { walletAccountId }),
       ...(walletAccount?.name && { walletAccountName: walletAccount.name }),
       ...(body.note && { note: String(body.note) }),
@@ -132,7 +136,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       categoryIcon: '💸',
       description: `${loan.personName} bayar piutang`,
       date: paymentDate,
-      wallet,
+      wallet: resolvedWallet,
       ...(walletAccountId && { walletAccountId }),
       loanId: (await params).id,
       loanPersonName: loan.personName,

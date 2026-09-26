@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { HandCoins, Plus, Search, CalendarClock, CheckCircle2, AlertTriangle, X, Wallet, ReceiptText } from 'lucide-react'
+import { HandCoins, Plus, Search, CalendarClock, CheckCircle2, AlertTriangle, X, Wallet, ReceiptText, Pencil } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useApiList } from '@/hooks/useApiData'
 import { formatCurrency } from '@/lib/utils'
@@ -63,6 +63,8 @@ export default function PiutangPage() {
   }
   const [detailLoan, setDetailLoan] = useState<Loan | null>(null)
   const [payments, setPayments] = useState<LoanPayment[]>([])
+  const [editLoan, setEditLoan] = useState<Loan | null>(null)
+  const [editForm, setEditForm] = useState({ personName: '', principalAmount: '', loanDate: today(), dueDate: '', note: '' })
   const [saving, setSaving] = useState(false)
 
   const [loanForm, setLoanForm] = useState({ personName: '', principalAmount: '', loanDate: today(), dueDate: '', walletAccountId: '', note: '' })
@@ -119,6 +121,40 @@ export default function PiutangPage() {
     const res = await fetch(`/api/loans/${loan.id}/payments`)
     const json = await res.json().catch(() => null)
     if (json?.success) setPayments(json.data || [])
+  }
+
+  const openEditModal = (loan: Loan) => {
+    setEditLoan(loan)
+    setEditForm({
+      personName: loan.personName,
+      principalAmount: String(loan.principalAmount),
+      loanDate: loan.loanDate || today(),
+      dueDate: loan.dueDate || '',
+      note: loan.note || '',
+    })
+  }
+
+  const saveEdit = async () => {
+    if (!editLoan) return
+    if (!editForm.personName.trim() || !editForm.principalAmount) { toast.error('Nama dan nominal wajib diisi'); return }
+    const nextPrincipal = Number(editForm.principalAmount)
+    if (nextPrincipal < editLoan.paidAmount) {
+      toast.error(`Nominal tidak boleh kurang dari yang sudah dibayar (${formatCurrency(editLoan.paidAmount)})`)
+      return
+    }
+    setSaving(true)
+    try {
+      const res = await fetch(`/api/loans/${editLoan.id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...editForm, principalAmount: nextPrincipal }),
+      })
+      const json = await res.json()
+      if (!json.success) throw new Error(json.error)
+      haptics.success(); toast.success('Piutang diupdate')
+      setEditLoan(null)
+      refetch(); window.dispatchEvent(new CustomEvent('fintrack:wallet-updated')); window.dispatchEvent(new CustomEvent('fintrack:transactions-updated'))
+    } catch (err) { toast.error(err instanceof Error ? err.message : 'Gagal mengupdate piutang') }
+    finally { setSaving(false) }
   }
 
   return (
@@ -183,8 +219,9 @@ export default function PiutangPage() {
                 <div><p style={{ color: 'var(--text-muted)' }}>Sisa</p><p className="font-bold" style={{ color: 'var(--accent)' }}>{formatCurrency(loan.remainingAmount)}</p></div>
               </div>
               <div className="h-2 rounded-full mt-3 overflow-hidden" style={{ background: 'var(--surface-3)' }}><div className="h-full rounded-full" style={{ width: `${pct}%`, background: 'var(--accent)' }} /></div>
-              <div className="grid grid-cols-2 gap-2 mt-4">
+              <div className="grid grid-cols-3 gap-2 mt-4">
                 <button onClick={() => openDetail(loan)} className="rounded-2xl py-2 text-sm font-semibold" style={{ background: 'var(--surface-2)', color: 'var(--text-primary)' }}>Detail</button>
+                <button onClick={() => openEditModal(loan)} className="rounded-2xl py-2 text-sm font-semibold flex items-center justify-center gap-1" style={{ background: 'var(--surface-2)', color: 'var(--text-primary)' }}><Pencil size={14} /> Edit</button>
                 <button disabled={loan.remainingAmount <= 0 || loan.status === 'written_off'} onClick={() => openPayModal(loan)} className="rounded-2xl py-2 text-sm font-semibold disabled:opacity-45" style={{ background: 'var(--accent)', color: '#05130B' }}>Catat Bayar</button>
               </div>
             </motion.div>
@@ -222,6 +259,19 @@ export default function PiutangPage() {
             <input className="input" type="date" value={payForm.paymentDate} onChange={(e) => setPayForm({ ...payForm, paymentDate: e.target.value })} />
             <textarea className="input min-h-[88px]" placeholder="Catatan optional" value={payForm.note} onChange={(e) => setPayForm({ ...payForm, note: e.target.value })} />
             <button disabled={saving} onClick={pay} className="w-full h-12 rounded-2xl font-bold disabled:opacity-60" style={{ background: 'var(--accent)', color: '#05130B' }}>{saving ? 'Menyimpan...' : 'Catat Pembayaran'}</button>
+          </div>
+        </ModalShell>}
+
+        {editLoan && <ModalShell title="Edit Piutang" subtitle="Ubah nama, nominal, tanggal, atau catatan." onClose={() => setEditLoan(null)}>
+          <div className="space-y-3">
+            <input className="input" placeholder="Nama peminjam" value={editForm.personName} onChange={(e) => setEditForm({ ...editForm, personName: e.target.value })} />
+            <input className="input" placeholder="Nominal" type="number" value={editForm.principalAmount} onChange={(e) => setEditForm({ ...editForm, principalAmount: e.target.value })} />
+            {editLoan.paidAmount > 0 && (
+              <p className="text-xs px-1" style={{ color: 'var(--text-muted)' }}>Sudah dibayar {formatCurrency(editLoan.paidAmount)} — nominal tidak boleh kurang dari ini.</p>
+            )}
+            <div className="grid grid-cols-2 gap-3"><input className="input" type="date" value={editForm.loanDate} onChange={(e) => setEditForm({ ...editForm, loanDate: e.target.value })} /><input className="input" type="date" value={editForm.dueDate} onChange={(e) => setEditForm({ ...editForm, dueDate: e.target.value })} /></div>
+            <textarea className="input min-h-[88px]" placeholder="Catatan optional" value={editForm.note} onChange={(e) => setEditForm({ ...editForm, note: e.target.value })} />
+            <button disabled={saving} onClick={saveEdit} className="w-full h-12 rounded-2xl font-bold disabled:opacity-60" style={{ background: 'var(--accent)', color: '#05130B' }}>{saving ? 'Menyimpan...' : 'Simpan Perubahan'}</button>
           </div>
         </ModalShell>}
 

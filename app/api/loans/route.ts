@@ -5,7 +5,7 @@ import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
-import type { Loan, Transaction, WalletAccount } from '@/types'
+import type { Loan, Transaction, WalletAccount, WalletType } from '@/types'
 import { todayDateKey } from '@/lib/date-key'
 
 async function getUserId(): Promise<string | null> {
@@ -89,16 +89,20 @@ export async function POST(request: Request) {
     if (!releaseLock) return NextResponse.json({ success: false, error: 'Transaksi sedang diproses' }, { status: 409 })
 
     try {
-    const openingBalance = walletAccountId
-      ? await ensureOpeningBalance(db, userId, wallet, walletAccountId)
-      : 0
+    // Resolve the funding account FIRST — its type is the source of truth for
+    // `wallet`. The UI sends only walletAccountId (no wallet field), so the
+    // old 'cash' default made every bank/e-wallet loan abort with
+    // 'Akun wallet tidak valid'.
     const walletAccount = await getWalletAccount(db, userId, walletAccountId)
     if (walletAccountId && !walletAccount) return NextResponse.json({ success: false, error: 'Akun asal tidak ditemukan' }, { status: 400 })
-    if (walletAccount && walletAccount.type !== wallet) return NextResponse.json({ success: false, error: 'Tipe akun asal tidak sesuai' }, { status: 400 })
+    const resolvedWallet: WalletType = walletAccount?.type || wallet
+    const openingBalance = walletAccountId
+      ? await ensureOpeningBalance(db, userId, resolvedWallet, walletAccountId)
+      : 0
     const txSnap = await db.ref(`users/${userId}/transactions`).get()
     const currentBalance = calculateWalletBalance(
       txSnap.exists() ? Object.values(txSnap.val()) : [],
-      wallet,
+      resolvedWallet,
       walletAccountId || undefined,
       openingBalance,
     )
@@ -137,7 +141,7 @@ export async function POST(request: Request) {
       loanDate,
       ...(body.dueDate && { dueDate: body.dueDate }),
       ...(body.note && { note: String(body.note) }),
-      wallet,
+      wallet: resolvedWallet,
       ...(walletAccountId && { walletAccountId }),
       ...(walletAccount?.name && { walletAccountName: walletAccount.name }),
       transactionId: txRef.key!,
@@ -155,7 +159,7 @@ export async function POST(request: Request) {
       categoryIcon: '🤝',
       description: `Pinjam ke ${personName}`,
       date: loanDate,
-      wallet,
+      wallet: resolvedWallet,
       ...(walletAccountId && { walletAccountId }),
       loanId: loanRef.key!,
       loanPersonName: personName,
