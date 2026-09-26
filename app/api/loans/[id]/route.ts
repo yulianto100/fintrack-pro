@@ -47,6 +47,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         principalAmount = Number(body.principalAmount)
         if (!Number.isFinite(principalAmount) || principalAmount <= 0)
           return NextResponse.json({ success: false, error: 'Nominal tidak valid' }, { status: 400 })
+        // Server-side mirror of the UI guard: shrinking the principal below
+        // what has already been repaid would leave paidAmount > principalAmount
+        // (remaining clamps to 0 but the ledger math goes inconsistent).
+        if (principalAmount < paidAmount)
+          return NextResponse.json({
+            success: false,
+            error: `Nominal tidak boleh kurang dari yang sudah dibayar (Rp ${paidAmount.toLocaleString('id-ID')})`,
+          }, { status: 400 })
       }
 
       const loanDate = body.loanDate !== undefined ? String(body.loanDate) : loan.loanDate
