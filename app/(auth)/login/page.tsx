@@ -2,7 +2,7 @@
 
 import { signIn, useSession } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Eye, EyeOff, Mail, Lock, User, AtSign } from 'lucide-react'
 import Image from 'next/image'
@@ -29,6 +29,8 @@ export default function LoginPage() {
   const [showPass, setShowPass] = useState(false)
   const [error,    setError   ] = useState('')
   const [success,  setSuccess ] = useState('')
+  const [shakeKey, setShakeKey] = useState(0)
+  const cardRef = useRef<HTMLDivElement>(null)
 
   // Login
   const [loginId,   setLoginId  ] = useState('')   // email or username
@@ -43,6 +45,17 @@ export default function LoginPage() {
   useEffect(() => {
     if (status === 'authenticated') router.replace('/')
   }, [status, router])
+
+  // Restart the CSS shake on every failed attempt (classic remove→reflow→add
+  // so the animation replays even when the error message is identical).
+  useEffect(() => {
+    if (!shakeKey) return
+    const el = cardRef.current
+    if (!el) return
+    el.classList.remove('shake-once')
+    void el.offsetWidth
+    el.classList.add('shake-once')
+  }, [shakeKey])
 
   const switchTab = (t: Tab) => { setTab(t); setError(''); setSuccess('') }
 
@@ -65,6 +78,7 @@ export default function LoginPage() {
       })
       if (res?.error) {
         setError(res.error === 'CredentialsSignin' ? 'Email/username atau password salah' : res.error)
+        setShakeKey((k) => k + 1)
       } else {
         router.replace('/')
       }
@@ -90,6 +104,7 @@ export default function LoginPage() {
         setLoginId(regEmail)
       } else {
         setError(json.error)
+        setShakeKey((k) => k + 1)
       }
     } finally { setLoading(false) }
   }
@@ -119,12 +134,11 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-dvh flex items-center justify-center p-5 relative overflow-hidden">
-      {/* BG orbs */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute w-[500px] h-[500px] rounded-full blur-[80px] opacity-20"
-          style={{ background: 'radial-gradient(circle,#22C55E,transparent)', top: '-10%', left: '-5%' }} />
-        <div className="absolute w-80 h-80 rounded-full blur-3xl opacity-10"
-          style={{ background: 'radial-gradient(circle,#16A34A,transparent)', bottom: '-5%', right: '0%' }} />
+      {/* BG aurora — animated gradient blobs (CSS-only, GPU-composited) */}
+      <div className="aurora-bg" aria-hidden="true">
+        <div className="aurora-blob aurora-blob-1" />
+        <div className="aurora-blob aurora-blob-2" />
+        <div className="aurora-blob aurora-blob-3" />
       </div>
 
       <motion.div
@@ -170,7 +184,7 @@ export default function LoginPage() {
         </div>
 
         {/* Card */}
-        <div className="glass-card p-6">
+        <div ref={cardRef} className="glass-card p-6">
 
           {/* Tabs */}
           <div className="flex p-1 rounded-xl gap-1 mb-6" style={{ background: 'rgba(15,46,25,.7)' }}>

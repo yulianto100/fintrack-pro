@@ -880,3 +880,88 @@ nav a:active {
   0% { background: rgba(34,197,94,0.30); }
   100% { background: transparent; }
 }
+
+
+/* ─────────────────────────────────────────
+   AURORA BACKGROUND — animated gradient blobs
+   CSS-only (transform/opacity, GPU-composited). Confined to auth/hero
+   surfaces — never behind data tables. Respects reduced-motion.
+───────────────────────────────────────── */
+.aurora-bg {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+.aurora-blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(80px);
+  will-change: transform;
+  opacity: 0.22;
+}
+.aurora-blob-1 {
+  width: 520px; height: 520px;
+  top: -12%; left: -8%;
+  background: radial-gradient(circle at 30% 30%, #22C55E, transparent 70%);
+  animation: aurora-drift-1 18s ease-in-out infinite alternate;
+}
+.aurora-blob-2 {
+  width: 420px; height: 420px;
+  bottom: -14%; right: -6%;
+  background: radial-gradient(circle at 60% 40%, #14B8A6, transparent 70%);
+  animation: aurora-drift-2 22s ease-in-out infinite alternate;
+}
+.aurora-blob-3 {
+  width: 340px; height: 340px;
+  top: 42%; left: 48%;
+  background: radial-gradient(circle at 50% 50%, #4ADE80, transparent 70%);
+  opacity: 0.12;
+  animation: aurora-drift-3 26s ease-in-out infinite alternate;
+}
+@keyframes aurora-drift-1 {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to   { transform: translate3d(60px, 40px, 0) scale(1.12); }
+}
+@keyframes aurora-drift-2 {
+  from { transform: translate3d(0, 0, 0) scale(1.08); }
+  to   { transform: translate3d(-50px, -60px, 0) scale(1); }
+}
+@keyframes aurora-drift-3 {
+  from { transform: translate3d(-30px, 20px, 0) scale(1); }
+  to   { transform: translate3d(40px, -30px, 0) scale(1.18); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .aurora-blob { animation: none; }
+}
+
+/* Number pop-in — digits resolve through a blur+slide cross-fade
+   (transitions.dev "number pop-in" pattern). Applied by NumberPop. */
+.number-pop {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+}
+.number-pop-enter {
+  animation: number-pop-in 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes number-pop-in {
+  0%   { opacity: 0; transform: translateY(38%) scale(0.94); filter: blur(6px); }
+  60%  { opacity: 1; }
+  100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .number-pop-enter { animation: none; }
+}
+
+/* Error shake — cubic-bezier shake on validation failure
+   (transitions.dev "error state shake" pattern). */
+@keyframes error-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-8px); }
+  40% { transform: translateX(7px); }
+  60% { transform: translateX(-5px); }
+  80% { transform: translateX(3px); }
+}
+.shake-once { animation: error-shake 380ms cubic-bezier(0.36, 0.07, 0.19, 0.97); }
+@media (prefers-reduced-motion: reduce) { .shake-once { animation: none; } }
