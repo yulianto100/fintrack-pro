@@ -1,5 +1,5 @@
 import { safeNum } from './safe-num'
-import type { Loan, WalletType } from '../types'
+import type { Loan, LoanPayment, Transaction, WalletType } from '../types'
 
 /**
  * The funding/destination account's real type is the source of truth for the
@@ -31,4 +31,31 @@ export function recalcLoanAfterEdit(
         : dueDate && dueDate < todayKey ? 'overdue'
           : 'active'
   return { paidAmount: paid, remainingAmount, status }
+}
+
+/**
+ * Every ledger transaction tied to a loan: the disbursement, each repayment,
+ * and any write-off. Rows are matched by explicit transactionId (loan +
+ * payments) AND by the `loanId` back-reference, because older rows may be
+ * missing one of the two links.
+ */
+export function collectLoanTransactionIds(
+  loan: Pick<Loan, 'transactionId'>,
+  loanId: string,
+  payments: Record<string, Pick<LoanPayment, 'transactionId'>> | null,
+  transactions: Record<string, Pick<Transaction, 'loanId'>> | null,
+): string[] {
+  const ids = new Set<string>()
+  if (loan.transactionId) ids.add(loan.transactionId)
+  if (payments) {
+    for (const payment of Object.values(payments)) {
+      if (payment.transactionId) ids.add(payment.transactionId)
+    }
+  }
+  if (transactions) {
+    for (const [key, tx] of Object.entries(transactions)) {
+      if (tx.loanId === loanId) ids.add(key)
+    }
+  }
+  return [...ids]
 }

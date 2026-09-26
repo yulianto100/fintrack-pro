@@ -2,11 +2,12 @@
 
 import { useMemo, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { HandCoins, Plus, Search, CalendarClock, CheckCircle2, AlertTriangle, X, Wallet, ReceiptText, Pencil } from 'lucide-react'
+import { HandCoins, Plus, Search, CalendarClock, CheckCircle2, AlertTriangle, X, Wallet, ReceiptText, Pencil, Trash2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useApiList } from '@/hooks/useApiData'
 import { formatCurrency } from '@/lib/utils'
 import { haptics } from '@/lib/haptics'
+import { toastConfirm } from '@/lib/toast-undo'
 import type { Loan, LoanPayment, WalletAccount } from '@/types'
 import { todayDateKey } from '@/lib/date-key'
 
@@ -131,6 +132,19 @@ export default function PiutangPage() {
       loanDate: loan.loanDate || today(),
       dueDate: loan.dueDate || '',
       note: loan.note || '',
+    })
+  }
+
+  const deleteLoan = (loan: Loan) => {
+    toastConfirm(`Hapus piutang ${loan.personName}? Semua cicilan & transaksi terkait ikut terhapus, saldo akun menyesuaikan.`, async () => {
+      try {
+        const res = await fetch(`/api/loans/${loan.id}`, { method: 'DELETE' })
+        const json = await res.json()
+        if (!json.success) throw new Error(json.error)
+        haptics.success(); toast.success('Piutang dihapus')
+        setEditLoan(null); setDetailLoan(null)
+        refetch(); window.dispatchEvent(new CustomEvent('fintrack:wallet-updated')); window.dispatchEvent(new CustomEvent('fintrack:transactions-updated'))
+      } catch (err) { toast.error(err instanceof Error ? err.message : 'Gagal menghapus piutang') }
     })
   }
 
@@ -272,6 +286,7 @@ export default function PiutangPage() {
             <div className="grid grid-cols-2 gap-3"><input className="input" type="date" value={editForm.loanDate} onChange={(e) => setEditForm({ ...editForm, loanDate: e.target.value })} /><input className="input" type="date" value={editForm.dueDate} onChange={(e) => setEditForm({ ...editForm, dueDate: e.target.value })} /></div>
             <textarea className="input min-h-[88px]" placeholder="Catatan optional" value={editForm.note} onChange={(e) => setEditForm({ ...editForm, note: e.target.value })} />
             <button disabled={saving} onClick={saveEdit} className="w-full h-12 rounded-2xl font-bold disabled:opacity-60" style={{ background: 'var(--accent)', color: '#05130B' }}>{saving ? 'Menyimpan...' : 'Simpan Perubahan'}</button>
+            <button onClick={() => deleteLoan(editLoan)} className="w-full h-11 rounded-2xl font-semibold flex items-center justify-center gap-2" style={{ background: 'rgba(248,113,113,0.12)', color: 'var(--red)' }}><Trash2 size={16} /> Hapus Piutang</button>
           </div>
         </ModalShell>}
 

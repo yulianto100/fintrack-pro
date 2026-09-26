@@ -242,3 +242,43 @@ test('loan wallet resolves from the account type, not a hardcoded cash default',
     rmSync(output, { recursive: true, force: true })
   }
 })
+
+
+test('deleting a loan collects every ledger transaction tied to it', () => {
+  const output = mkdtempSync(join(tmpdir(), 'fintrack-loandel-'))
+  try {
+    execFileSync('node_modules/.bin/tsc', [
+      'lib/loan-rules.ts', 'lib/safe-num.ts', 'types/index.ts',
+      '--module', 'commonjs', '--target', 'es2022', '--skipLibCheck',
+      '--esModuleInterop', '--outDir', output, '--rootDir', '.',
+    ])
+    const require = createRequire(import.meta.url)
+    const { collectLoanTransactionIds } = require(join(output, 'lib/loan-rules.js'))
+
+    const loan = { transactionId: 'tx-disburse' }
+    const payments = {
+      p1: { transactionId: 'tx-pay-1' },
+      p2: { transactionId: 'tx-pay-2' },
+      p3: {},  // legacy payment without a transaction link
+    }
+    const transactions = {
+      'tx-disburse': { loanId: 'loan-1' },
+      'tx-pay-1':    { loanId: 'loan-1' },
+      'tx-pay-2':    { loanId: 'loan-1' },
+      'tx-orphan':   { loanId: 'loan-1' },   // linked only by loanId back-ref
+      'tx-writeoff': { loanId: 'loan-1' },
+      'tx-other':    { loanId: 'loan-2' },   // another loan — must NOT be deleted
+    }
+    const ids = collectLoanTransactionIds(loan, 'loan-1', payments, transactions).sort()
+    assert.deepEqual(ids, ['tx-disburse', 'tx-orphan', 'tx-pay-1', 'tx-pay-2', 'tx-writeoff'])
+    assert.equal(ids.includes('tx-other'), false)
+
+    // No payments / no transactions yet → only the disbursement.
+    assert.deepEqual(collectLoanTransactionIds(loan, 'loan-1', null, null), ['tx-disburse'])
+    // Dedupe: a tx found via both links appears once.
+    const dup = collectLoanTransactionIds({ transactionId: 'x' }, 'l', { p: { transactionId: 'x' } }, { x: { loanId: 'l' } })
+    assert.deepEqual(dup, ['x'])
+  } finally {
+    rmSync(output, { recursive: true, force: true })
+  }
+})

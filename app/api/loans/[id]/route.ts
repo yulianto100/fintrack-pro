@@ -4,8 +4,8 @@ import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calculateWalletBalance, inferOpeningBalance } from '@/lib/wallet-balance'
-import { recalcLoanAfterEdit } from '@/lib/loan-rules'
-import type { Loan, Transaction, WalletAccount, WalletType } from '@/types'
+import { recalcLoanAfterEdit, collectLoanTransactionIds } from '@/lib/loan-rules'
+import type { Loan, LoanPayment, Transaction, WalletAccount, WalletType } from '@/types'
 import { safeNum } from '@/lib/utils'
 import { todayDateKey } from '@/lib/date-key'
 
@@ -134,6 +134,50 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     }
   } catch (err) {
     console.error('[PATCH /api/loans/id]', err)
+    return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
+  }
+}
+
+export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const userId = await getUserId()
+  if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+
+  try {
+    const db = getAdminDatabase()
+    const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!releaseLock) return NextResponse.json({ success: false, error: 'Transaksi sedang diproses' }, { status: 409 })
+
+    try {
+      const loanId = (await params).id
+      const loanSnap = await db.ref(`users/${userId}/loans/${loanId}`).get()
+      if (!loanSnap.exists()) return NextResponse.json({ success: false, error: 'Piutang tidak ditemukan' }, { status: 404 })
+      const loan = loanSnap.val() as Loan
+
+      const paymentsSnap = await db.ref(`users/${userId}/loanPayments/${loanId}`).get()
+      const txSnap = await db.ref(`users/${userId}/transactions`).get()
+      const txIds = collectLoanTransactionIds(
+        loan,
+        loanId,
+        paymentsSnap.exists() ? (paymentsSnap.val() as Record<string, LoanPayment>) : null,
+        txSnap.exists() ? (txSnap.val() as Record<string, Transaction>) : null,
+      )
+
+      // Removing the disbursement refunds the principal; removing the
+      // repayments takes their credits back. Net wallet effect = remaining
+      // (the receivable that never really existed is returned).
+      const updates: Record<string, unknown> = {
+        [`users/${userId}/loans/${loanId}`]: null,
+        [`users/${userId}/loanPayments/${loanId}`]: null,
+      }
+      for (const txId of txIds) updates[`users/${userId}/transactions/${txId}`] = null
+
+      await db.ref().update(updates)
+      return NextResponse.json({ success: true, data: { id: loanId, removedTransactions: txIds.length } })
+    } finally {
+      await releaseLock().catch(() => {})
+    }
+  } catch (err) {
+    console.error('[DELETE /api/loans/id]', err)
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
   }
 }
