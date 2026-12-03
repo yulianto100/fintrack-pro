@@ -56,6 +56,18 @@ test('9: attachment upload cannot recreate transaction deleted during file prepa
   assert.equal(result.status, 409); assert.equal(db.get(p('transactions/old')), undefined);
 });
 
+test('10: chat retries reuse one intent key after a lost response', async () => {
+  const calls = []; const intent = { current: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' }; let attempt = 0;
+  const submit = callback('components/transactions/ChatInput.tsx', 'handleSubmit', {
+    useCallback: fn => fn, preview: { type: 'expense', amount: 10, description: 'Fixture', date: '2026-12-03', wallet: 'cash', categoryId: 'food' }, categories: [],
+    requestIdRef: intent, crypto: { randomUUID: () => 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' }, setSaving() {}, setInput() {}, setPreview() {}, setIsOpen() {}, formatCurrency: String,
+    toast: { success() {}, error() {} }, addTransaction: async data => { calls.push(data); if (!attempt++) throw new Error('lost response'); },
+  });
+  await submit(); await submit();
+  assert.equal(calls[0].requestId, 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'); assert.equal(calls[1].requestId, calls[0].requestId);
+  assert.equal(intent.current, 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb');
+});
+
 test('6: transaction editor sends explicit null for cleared wallet IDs', async () => {
   let sent;
   const save = callback('components/transactions/TransactionModal.tsx', 'handleSave', {

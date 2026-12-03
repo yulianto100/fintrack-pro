@@ -69,6 +69,7 @@ export function ChatInput() {
   const [showExamples, setShowExamples] = useState(true)
   const [mounted, setMounted] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const requestIdRef = useRef(crypto.randomUUID())
 
   const { addTransaction } = useTransactions()
   const { data: categories } = useApiList<Category>('/api/categories')
@@ -86,6 +87,7 @@ export function ChatInput() {
 
   // Parse input on change
   const handleInputChange = useCallback((value: string) => {
+    requestIdRef.current = crypto.randomUUID()
     setInput(value)
     setError('')
     setShowExamples(value.length === 0)
@@ -145,7 +147,9 @@ export function ChatInput() {
         date: preview.date,
         wallet: preview.wallet || 'cash',
         categoryId,
-      })
+        requestId: requestIdRef.current,
+      } as Partial<import('@/types').Transaction> & { requestId: string })
+      requestIdRef.current = crypto.randomUUID()
 
       toast.success(
         `✨ ${preview.type === 'income' ? 'Pemasukan' : 'Pengeluaran'} ${formatCurrency(preview.amount)} tercatat!`,
