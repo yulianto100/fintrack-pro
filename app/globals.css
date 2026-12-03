@@ -19,6 +19,7 @@
   --surface-modal:    rgba(255, 255, 255, 0.80);
   --surface-sheet:    rgba(255, 255, 255, 0.92);
   --surface-header:   rgba(255, 255, 255, 0.82);
+  --surface-chrome:   #F5FAF7;
   --surface-nav:      rgba(255, 255, 255, 0.90);
   --surface-btn:      rgba(255, 255, 255, 0.88);
   --surface-btn-sm:   rgba(255, 255, 255, 0.75);
@@ -126,6 +127,18 @@ body {
   padding-top:    env(safe-area-inset-top,    0px);
   padding-left:   env(safe-area-inset-left,   0px);
   padding-right:  env(safe-area-inset-right,  0px);
+}
+
+/* Shell owns safe-area top padding; avoid counting it again on body. */
+body:has(.dashboard-shell) { padding-top: 0; }
+.dashboard-shell {
+  height: 100vh;
+  height: 100dvh;
+}
+
+/* Safari zooms focused form controls smaller than 16px. */
+@media (max-width: 767px) {
+  input, select, textarea { font-size: 16px !important; }
 }
 
 /* ─────────────────────────────────────────
@@ -445,6 +458,7 @@ input[type="date"]::-webkit-date-and-time-value {
   --surface-modal:    rgba(10, 22, 14, 0.97);
   --surface-sheet:    rgba(10, 22, 14, 0.97);
   --surface-header:   rgba(6, 14, 9, 0.96);
+  --surface-chrome:   #060E09;
   --surface-nav:      rgba(6, 14, 9, 0.96);
   --surface-btn:      rgba(20, 40, 26, 0.95);
   --surface-btn-sm:   rgba(16, 34, 22, 0.92);
@@ -540,7 +554,7 @@ html.dark {
 
 /* Dark header */
 .dark header {
-  background: rgba(8, 16, 10, 0.92) !important;
+  background: var(--surface-chrome) !important;
   border-color: var(--border) !important;
 }
 

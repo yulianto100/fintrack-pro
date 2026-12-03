@@ -368,7 +368,7 @@ test('bottom navigation docks at the viewport edge while keeping home-indicator 
   visit(ast);
   assert.equal(style.bottom, 0);
   assert.equal(style.paddingBottom, 'max(8px, env(safe-area-inset-bottom, 0px))');
-  assert.equal(style.background, 'var(--surface-nav)');
+  assert.equal(style.background, 'var(--surface-chrome)');
 });
 
 test('paid bill amount cannot drift from its recorded ledger payment', async () => {

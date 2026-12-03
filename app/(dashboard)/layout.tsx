@@ -1,7 +1,7 @@
 'use client'
 import { useSession } from 'next-auth/react'
 import { useRouter, usePathname } from 'next/navigation'
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import Link from 'next/link'
 import Image from 'next/image'
@@ -46,20 +46,8 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
     ? 'calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px) + 112px)'
     : 'calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px) + 24px)'
 
-  // ── Scroll-aware sticky header ─────────────────────────────────────────
-  const [scrolled, setScrolled] = useState(false)
   const [avatarFailed, setAvatarFailed] = useState(false)
   const [profileAvatar, setProfileAvatar] = useState('')
-  const mainRef = useRef<HTMLElement | null>(null)
-
-  const handleScroll = useCallback(() => {
-    setScrolled((mainRef.current?.scrollTop ?? 0) > 16)
-  }, [])
-
-  const setMainRef = useCallback((node: HTMLElement | null) => {
-    mainRef.current = node
-    containerRef.current = node
-  }, [containerRef])
 
   useEffect(() => {
     if (status === 'unauthenticated') router.replace('/login')
@@ -139,19 +127,15 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   const shouldSkipAvatarOptimization = sessionAvatar.startsWith('/api/profile/avatar') || sessionAvatar.startsWith('data:image/')
 
   return (
-    <div className="h-dvh overflow-hidden flex flex-col" style={{ background: 'transparent' }}>
-      {/* ── Top header — becomes more opaque + shadowed on scroll ── */}
+    <div className="dashboard-shell overflow-hidden flex flex-col" style={{ background: 'var(--surface-0)' }}>
+      {/* Header and dock share the shell; only main scrolls. */}
       <header
-        className="fixed top-0 left-0 right-0 z-40 flex items-center justify-between px-4"
+        className="relative shrink-0 z-40 flex items-center justify-between px-4"
         style={{
           height:              'calc(var(--nav-height) + env(safe-area-inset-top, 0px))',
           paddingTop:          'env(safe-area-inset-top, 0px)',
-          background:          scrolled ? 'var(--surface-header)' : 'var(--surface-header)',
-          backdropFilter:      scrolled ? 'blur(24px) saturate(1.8)' : 'blur(20px)',
-          WebkitBackdropFilter:scrolled ? 'blur(24px) saturate(1.8)' : 'blur(20px)',
-          borderBottom:        `1px solid ${scrolled ? 'var(--border-hover)' : 'var(--border)'}`,
-          boxShadow:           scrolled ? '0 4px 24px rgba(0,0,0,0.08)' : 'none',
-          transition:          'border-color 0.3s ease, box-shadow 0.3s ease, backdrop-filter 0.3s ease',
+          background:          'var(--surface-chrome)',
+          borderBottom:        '1px solid var(--border)',
         }}
       >
         {/* Logo */}
@@ -209,11 +193,9 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
 
       {/* ── Main content ── */}
       <main
-        ref={setMainRef}
-        onScroll={handleScroll}
+        ref={containerRef}
         className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
         style={{
-          paddingTop:    'calc(var(--nav-height) + env(safe-area-inset-top, 0px))',
           paddingBottom: bottomControlReserve,
           scrollPaddingBottom: bottomControlReserve,
         }}
@@ -224,24 +206,20 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
 
       {/* ── Bottom navigation ── */}
       <nav
-        className="fixed left-0 right-0 z-40 px-3 pointer-events-none"
+        className="relative shrink-0 z-40 px-2"
         style={{
           bottom: 0,
           paddingBottom: 'max(8px, env(safe-area-inset-bottom, 0px))',
-          background: 'var(--surface-nav)',
+          background: 'var(--surface-chrome)',
+          borderTop: '1px solid var(--border)',
         }}
         aria-label="Navigasi utama"
       >
         <div
-          className="mx-auto flex items-center justify-around gap-1 rounded-[24px] px-2 py-1.5 pointer-events-auto"
+          className="mx-auto flex items-center justify-around gap-1 px-1 py-1.5"
           style={{
             maxWidth: 430,
             minHeight: 66,
-            background: 'color-mix(in srgb, var(--surface-nav) 82%, transparent)',
-            border: '1px solid rgba(34,197,94,0.16)',
-            boxShadow: '0 18px 48px rgba(15,23,42,0.16), inset 0 1px 0 rgba(255,255,255,0.36)',
-            backdropFilter: 'blur(26px) saturate(1.45)',
-            WebkitBackdropFilter: 'blur(26px) saturate(1.45)',
           }}
         >
           {NAV_TABS.map(({ href, icon: Icon, label }) => {
