@@ -12,6 +12,12 @@ export function isCreditCardPurchase(tx: TransactionLike): boolean {
   return tx.type === 'credit_expense' || (tx.type === 'expense' && tx.paymentMethod === 'credit_card')
 }
 
+export function hasCreditCardPaymentMarker(tx: Partial<Transaction>): boolean {
+  return tx.categoryId === 'credit_card_payment' || (Array.isArray(tx.tags) && tx.tags.some(
+    tag => tag === 'credit_card_payment' || (typeof tag === 'string' && tag.startsWith('cc_')),
+  ))
+}
+
 export function isCreditCardPayment(tx: TransactionLike): boolean {
   return tx.type === 'transfer' && (
     tx.categoryId === 'credit_card_payment' ||

@@ -5,7 +5,7 @@ import { getAdminDatabase, getAdminStorageBucket } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { Transaction } from '@/types'
 import { safeNum } from '@/lib/utils'
-import { isDomainTransaction } from '@/lib/transaction-rules'
+import { isDomainTransaction, isCreditCardPayment } from '@/lib/transaction-rules'
 import { isDatabaseKey } from '@/lib/firebase-key'
 
 export const runtime = 'nodejs'
@@ -114,7 +114,7 @@ export async function PATCH(request: Request) {
     const ids = getIds(payload.ids)
     const categoryId = typeof payload.categoryId === 'string' ? payload.categoryId : null
 
-    if (ids.length === 0 || !isDatabaseKey(categoryId)) {
+    if (ids.length === 0 || !isDatabaseKey(categoryId) || categoryId === 'credit_card_payment') {
       return NextResponse.json({ success: false, error: 'Transaksi dan kategori wajib dipilih' }, { status: 400 })
     }
 
@@ -124,6 +124,9 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ success: false, error: 'Kategori tidak ditemukan' }, { status: 404 })
     }
 
+    const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!releaseLock) return NextResponse.json({ success: false, error: 'Transaksi sedang diproses' }, { status: 409 })
+    try {
     const cat = catSnap.val() as { name?: string; icon?: string }
     const now = new Date().toISOString()
     let updated = 0
@@ -139,7 +142,7 @@ export async function PATCH(request: Request) {
         }
 
         const tx = snap.val() as Transaction
-        if (tx.isExternalTransfer || isDomainTransaction(tx)) {
+        if (tx.isExternalTransfer || isDomainTransaction(tx) || isCreditCardPayment(tx)) {
           failed.push(id)
           continue
         }
@@ -158,6 +161,7 @@ export async function PATCH(request: Request) {
     }
 
     return NextResponse.json({ success: true, data: { updated, failed } })
+    } finally { await releaseLock().catch(() => {}) }
   } catch (err) {
     console.error('[PATCH /api/transactions/bulk]', err)
     return NextResponse.json({ success: false, error: 'Gagal mengubah kategori' }, { status: 500 })

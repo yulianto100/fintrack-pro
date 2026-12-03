@@ -5,7 +5,7 @@ import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
-import { isExpenseForSummary } from '@/lib/transaction-rules'
+import { isExpenseForSummary, hasCreditCardPaymentMarker } from '@/lib/transaction-rules'
 import { persistNotificationOnce } from '@/lib/notifications-store'
 import type { BudgetCategory, Transaction } from '@/types'
 import { isValidDateKey, safeNum } from '@/lib/utils'
@@ -127,6 +127,8 @@ export async function POST(request: Request) {
     if ([walletAccountId, toWalletAccountId, body.creditCardId, categoryId].some((id) => id != null && id !== '' && !isDatabaseKey(id)))
       return NextResponse.json({ success: false, error: 'ID relasi tidak valid' }, { status: 400 })
 
+    if (body.paymentMethod !== undefined && body.paymentMethod !== 'wallet' && body.paymentMethod !== 'credit_card')
+      return NextResponse.json({ success: false, error: 'Metode pembayaran tidak valid' }, { status: 400 })
     const paymentMethod = body.paymentMethod === 'credit_card' ? 'credit_card' : 'wallet'
     const isCreditCardExpense = type === 'expense' && paymentMethod === 'credit_card'
 
@@ -139,11 +141,14 @@ export async function POST(request: Request) {
     // System-generated transactions (sell proceeds, maturity payouts) bypass categoryId
     const isSystemTransaction = body.isSystemTransaction === true
 
-    const validTypes = ['income', 'expense', 'transfer', 'credit_expense', 'loan_given', 'loan_repayment', 'loan_writeoff']
+    const validTypes = ['income', 'expense', 'transfer']
     const validWallets = ['cash', 'bank', 'ewallet']
     const amt = Number(amount)
     if (!validTypes.includes(type))
       return NextResponse.json({ success: false, error: 'Tipe transaksi tidak valid' }, { status: 400 })
+    if (hasCreditCardPaymentMarker(body) || (paymentMethod === 'credit_card' && type !== 'expense') ||
+        (!isCreditCardExpense && body.creditCardId))
+      return NextResponse.json({ success: false, error: 'Gunakan fitur pembayaran kartu untuk transaksi terkait' }, { status: 400 })
     if (!Number.isFinite(amt) || amt <= 0)
       return NextResponse.json({ success: false, error: 'Jumlah tidak valid' }, { status: 400 })
     if (!isValidDateKey(date))
@@ -328,7 +333,7 @@ export async function PUT(request: Request) {
     const errors: string[] = []
     transactions.forEach((t: Partial<Transaction>, idx: number) => {
       if (t.walletAccountId || t.toWalletAccountId || t.creditCardId || t.loanId || t.isExternalTransfer ||
-          t.type === 'credit_expense' || t.type?.startsWith('loan_')) {
+          hasCreditCardPaymentMarker(t) || t.type === 'credit_expense' || t.type?.startsWith('loan_')) {
         errors.push(`row ${idx}: restore transaksi berelasi belum didukung`)
         return
       }

@@ -7,6 +7,7 @@ import { smartCategorize } from '@/lib/csv-parser'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { Transaction, ImportLog } from '@/types'
 import { isValidDateKey } from '@/lib/utils'
+import { hasCreditCardPaymentMarker } from '@/lib/transaction-rules'
 
 // Deterministic per-row fingerprint: re-importing the same CSV is a no-op
 // instead of duplicating every transaction.
@@ -60,6 +61,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'rows array required' }, { status: 400 })
     if (rows.length > 1000)
       return NextResponse.json({ success: false, error: 'Maksimal 1000 baris' }, { status: 400 })
+    if (rows.some((row) => row.type !== undefined && !['income', 'expense', 'transfer'].includes(row.type)))
+      return NextResponse.json({ success: false, error: 'Tipe transaksi import tidak valid' }, { status: 400 })
 
     const db      = getAdminDatabase()
     const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
@@ -127,6 +130,8 @@ export async function POST(request: Request) {
         : smartCategorize(row.description, row.amount)
 
       const catId = catNameToId[smart.category.toLowerCase()] || 'imported'
+      if (hasCreditCardPaymentMarker({ categoryId: catId }))
+        return NextResponse.json({ success: false, error: 'Pembayaran kartu harus dicatat lewat fitur pembayaran kartu' }, { status: 400 })
 
       const key  = txRef.push().key!
 

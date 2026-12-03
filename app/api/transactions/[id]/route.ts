@@ -6,7 +6,7 @@ import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { availableBalanceForEdit, inferOpeningBalance } from '@/lib/wallet-balance'
 import type { Transaction, WalletType } from '@/types'
 import { isValidDateKey, safeNum } from '@/lib/utils'
-import { isDomainTransaction } from '@/lib/transaction-rules'
+import { isDomainTransaction, isCreditCardPayment, isCreditCardPurchase, hasCreditCardPaymentMarker } from '@/lib/transaction-rules'
 import { isDatabaseKey } from '@/lib/firebase-key'
 
 async function getUserId(): Promise<string | null> {
@@ -36,6 +36,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
   try {
     const body = await request.json()
+    if (body.paymentMethod !== undefined && body.paymentMethod !== 'wallet' && body.paymentMethod !== 'credit_card')
+      return NextResponse.json({ success: false, error: 'Metode pembayaran tidak valid' }, { status: 400 })
     if ([body.walletAccountId, body.toWalletAccountId, body.creditCardId, body.categoryId].some((id) => id != null && id !== '' && !isDatabaseKey(id)))
       return NextResponse.json({ success: false, error: 'ID relasi tidak valid' }, { status: 400 })
     const db   = getAdminDatabase()
@@ -60,14 +62,26 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     // A credit expense stays a card charge unless the client explicitly moves it
     // back to a wallet payment (body.paymentMethod === 'wallet').
     const bodyIsWallet = body.paymentMethod === 'wallet'
-    const isCreditCardEdit =
-      (original.type === 'credit_expense' && !bodyIsWallet) ||
-      (body.type === 'expense' && body.paymentMethod === 'credit_card')
-
+    const wasCreditCardPurchase = isCreditCardPurchase(original)
+    const isCCPaymentEdit = isCreditCardPayment(original)
+    const requestedType = body.type ?? (wasCreditCardPurchase ? 'expense' : original.type)
+    const effectiveMethod = body.paymentMethod ?? (wasCreditCardPurchase ? 'credit_card' : original.paymentMethod || 'wallet')
     if (body.type !== undefined && !['income', 'expense', 'transfer', 'credit_expense'].includes(body.type))
       return NextResponse.json({ success: false, error: 'Tipe transaksi tidak valid' }, { status: 400 })
+    if (isCCPaymentEdit) {
+      if ((body.type !== undefined && body.type !== 'transfer') || (body.paymentMethod !== undefined && body.paymentMethod !== 'wallet') ||
+          body.toWallet || body.toWalletAccountId || (body.creditCardId !== undefined && !body.creditCardId))
+        return NextResponse.json({ success: false, error: 'Pembayaran kartu harus tetap transfer dari wallet ke kartu' }, { status: 400 })
+    } else if (hasCreditCardPaymentMarker(body) || (body.type === 'credit_expense' && !wasCreditCardPurchase) ||
+        (effectiveMethod === 'credit_card' && requestedType !== 'expense' && !(wasCreditCardPurchase && requestedType === 'credit_expense'))) {
+      return NextResponse.json({ success: false, error: 'Jenis atau penanda transaksi kartu tidak valid' }, { status: 400 })
+    }
+    const isCreditCardEdit = !isCCPaymentEdit && effectiveMethod === 'credit_card' &&
+      (requestedType === 'expense' || (wasCreditCardPurchase && requestedType === 'credit_expense'))
+    if (!isCCPaymentEdit && !isCreditCardEdit && body.creditCardId)
+      return NextResponse.json({ success: false, error: 'Kartu kredit hanya untuk pembelian atau pembayaran kartu' }, { status: 400 })
     const resolvedType = isCreditCardEdit ? 'credit_expense' :
-      original.type === 'credit_expense' && bodyIsWallet ? 'expense' : (body.type || original.type)
+      wasCreditCardPurchase && bodyIsWallet ? 'expense' : requestedType
 
     // ── Build update payload (whitelisted) ────────────────────────────────────
     // A raw `{ ...body }` spread lets a client rewrite userId, id, or
@@ -168,10 +182,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       if (!targetCard.exists())
         return NextResponse.json({ success: false, error: 'Kartu kredit tidak ditemukan' }, { status: 400 })
       const amount = updatePayload.amount !== undefined ? safeNum(updatePayload.amount) : safeNum(original.amount)
-      const previousCharge = original.type === 'credit_expense' && original.creditCardId === newCreditCardId ? safeNum(original.amount) : 0
+      const previousCharge = wasCreditCardPurchase && original.creditCardId === newCreditCardId ? safeNum(original.amount) : 0
       if (safeNum(targetCard.val().used) - previousCharge + amount > safeNum(targetCard.val().limit))
         return NextResponse.json({ success: false, error: 'Melebihi limit kartu kredit' }, { status: 400 })
-      const oldCreditCardId = original.creditCardId
+      const oldCreditCardId = wasCreditCardPurchase ? original.creditCardId : undefined
       const newAmount       = body.amount !== undefined ? safeNum(body.amount) : safeNum(original.amount)
       const oldAmount       = safeNum(original.amount)
 
@@ -222,16 +236,23 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
     // ── Handle credit card payment (transfer) edits ───────────────────────────
     // When a CC bill payment is edited, the target card may change — update tags accordingly
-    const isCCPaymentEdit =
-      original.type === 'transfer' &&
-      (original.categoryId === 'credit_card_payment' || original.tags?.includes('credit_card_payment'))
-
     if (isCCPaymentEdit) {
       const newCreditCardId = body.creditCardId || original.creditCardId
-      updatePayload.tags = ['credit_card_payment', `cc_${newCreditCardId}`]
       const oldCreditCardId = original.creditCardId
+      if (!isDatabaseKey(newCreditCardId) || !isDatabaseKey(oldCreditCardId))
+        return NextResponse.json({ success: false, error: 'Kartu pembayaran tidak valid' }, { status: 400 })
+      const oldCard = await db.ref(`users/${userId}/creditCards/${oldCreditCardId}`).get()
+      const targetCard = newCreditCardId === oldCreditCardId ? oldCard : await db.ref(`users/${userId}/creditCards/${newCreditCardId}`).get()
+      if (!oldCard.exists() || !targetCard.exists())
+        return NextResponse.json({ success: false, error: 'Kartu pembayaran tidak ditemukan' }, { status: 400 })
       const newAmount       = body.amount !== undefined ? safeNum(body.amount) : safeNum(original.amount)
       const oldAmount       = safeNum(original.amount)
+      const repayable = safeNum(targetCard.val().used) + (newCreditCardId === oldCreditCardId ? oldAmount : 0)
+      if (newAmount > repayable)
+        return NextResponse.json({ success: false, error: 'Jumlah melebihi tagihan kartu' }, { status: 400 })
+      Object.assign(updatePayload, { type: 'transfer', paymentMethod: 'wallet', categoryId: 'credit_card_payment',
+        creditCardId: newCreditCardId, tags: ['credit_card_payment', `cc_${newCreditCardId}`], toWallet: null, toWalletAccountId: null })
+      if (targetCard.val().name) updatePayload.creditCardName = targetCard.val().name
 
       if (oldCreditCardId && oldCreditCardId !== newCreditCardId) {
         // Payment moved to another card: reversing the old payment RESTORES the old
@@ -264,7 +285,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     // ── Credit expense moved back to a wallet payment ─────────────────────────
     // The card charge must be reversed and the card linkage cleared, otherwise
     // the card keeps a debt for an expense that is no longer on the card.
-    if (original.type === 'credit_expense' && bodyIsWallet) {
+    if (wasCreditCardPurchase && bodyIsWallet) {
       updatePayload.type          = 'expense'
       updatePayload.paymentMethod = 'wallet'
       updatePayload.creditCardId   = null
