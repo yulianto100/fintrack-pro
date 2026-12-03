@@ -682,13 +682,6 @@ const WalletDetailSheet = memo(function WalletDetailSheet({ account, hidden, onC
     [allTransactions, account.id]
   )
 
-  // Insights
-  const insights = getAccountInsights(
-    isEwallet
-      ? { type: 'ewallet', lastTopUpDays: 2, topCategory: 'Transport' }
-      : { type: 'bank', biggestCategory: 'Transfer', monthlyChangePct: -8 }
-  )
-
   // Info groups
   const accountInfoRows = [
     { icon: <Building2 size={14} />,  label: 'Provider',    value: providerName || '-' },
@@ -762,12 +755,6 @@ const WalletDetailSheet = memo(function WalletDetailSheet({ account, hidden, onC
           onToggleHidden={onToggleHidden}
         />
       </SectionReveal>
-      {/* Insight strip */}
-      {insights.length > 0 && (
-        <SectionReveal className="relative z-10 mb-6" delay={0.06}>
-          <InsightStrip lines={insights} />
-        </SectionReveal>
-      )}
 
       <SectionReveal className="relative z-10 mb-6" delay={0.08}>
         <MonthlySummaryCards summary={monthlySummary} hidden={hidden} loading={transactionsLoading} />
