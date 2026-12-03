@@ -56,6 +56,7 @@ export async function payoutMaturedDeposit(
   userId: string,
   depositId: string,
   deposit: Deposit,
+  holdingUpdates: Record<string, unknown> = {},
 ): Promise<void> {
   // Serialize with every other money mutation on this account: the
   // check-then-act below is not atomic, so a cron run and a PATCH matured
@@ -63,25 +64,36 @@ export async function payoutMaturedDeposit(
   // credit the wallet balance again. Callers hold no lock, so taking
   // 'ledger' here cannot deadlock.
   const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
-  if (!releaseLock) return
+  if (!releaseLock) throw new Error('PAYOUT_BUSY: pencairan sedang diproses')
   try {
   // Read under the ledger lock: callers may hold a stale pre-payout snapshot.
   const depositRef = db.ref(`users/${userId}/portfolio/deposits/${depositId}`)
   const depositSnap = await depositRef.get()
-  if (!depositSnap.exists()) return
-  deposit = depositSnap.val() as Deposit
-  if (deposit.payoutTransactionId || deposit.maturedAt) return
+  if (!depositSnap.exists()) {
+    if (Object.keys(holdingUpdates).length) throw new Error('PAYOUT_NOT_FOUND: deposito tidak ditemukan')
+    return
+  }
+  const storedDeposit = depositSnap.val() as Deposit
+  deposit = { ...storedDeposit, ...holdingUpdates } as Deposit
+  if (deposit.payoutTransactionId || deposit.maturedAt) {
+    if (Object.keys(holdingUpdates).length) await depositRef.update(holdingUpdates)
+    return
+  }
 
   const payout = Number(
     deposit.netFinalValue ?? deposit.finalValue ?? (Number(deposit.nominal || 0) + Number(deposit.totalInterest || 0)),
   )
-  if (!Number.isFinite(payout) || payout <= 0) return
+  if (!Number.isFinite(payout) || payout <= 0) {
+    if (Object.keys(holdingUpdates).length) throw new Error('PAYOUT_INVALID: nominal pencairan tidak valid')
+    return
+  }
 
   const txKey = `deposit_payout_${depositId}`
   const txRef = db.ref(`users/${userId}/transactions/${txKey}`)
   const existing = await txRef.get()
   if (existing.exists()) {
     await depositRef.update({
+      ...holdingUpdates,
       status: 'matured',
       payoutTransactionId: txKey,
       maturedAt: existing.val().createdAt || new Date().toISOString(),
@@ -98,8 +110,10 @@ export async function payoutMaturedDeposit(
       t.type === 'income' &&
       !t.id?.startsWith('deposit_payout_') &&
       !t.tags?.includes('deposit_payout') &&
-      t.description === `Deposito jatuh tempo: ${deposit.bankName}` &&
-      Math.abs(Number(t.amount || 0) - payout) < 1,
+      [storedDeposit, deposit].some((candidate) => {
+        const amount = Number(candidate.netFinalValue ?? candidate.finalValue ?? (Number(candidate.nominal || 0) + Number(candidate.totalInterest || 0)))
+        return t.description === `Deposito jatuh tempo: ${candidate.bankName}` && Math.abs(Number(t.amount || 0) - amount) < 1
+      }),
   )
   if (legacyPaid || (await db.ref(`users/${userId}/financialRequests/payout-reviews/deposits/${depositId}`).get()).exists())
     await requirePayoutReview(db, userId, 'deposits', depositId)
@@ -144,6 +158,7 @@ export async function payoutMaturedDeposit(
   }
 
   const updates: Record<string, unknown> = {
+    ...Object.fromEntries(Object.entries(holdingUpdates).map(([key, value]) => [`users/${userId}/portfolio/deposits/${depositId}/${key}`, value])),
     [`users/${userId}/transactions/${txKey}`]: tx,
     [`users/${userId}/portfolio/deposits/${depositId}/status`]: 'matured',
     [`users/${userId}/portfolio/deposits/${depositId}/payoutTransactionId`]: txKey,
@@ -179,25 +194,37 @@ export async function payoutMaturedSBN(
   userId: string,
   sbnId: string,
   holding: SBNHolding,
+  holdingUpdates: Record<string, unknown> = {},
 ): Promise<void> {
   // Same check-then-act guard as the deposit payout: one atomic section per
   // account so the daily cron and the PATCH route can never both credit.
   const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
-  if (!releaseLock) return
+  if (!releaseLock) throw new Error('PAYOUT_BUSY: pencairan sedang diproses')
   try {
   const holdingRef = db.ref(`users/${userId}/portfolio/sbn/${sbnId}`)
   const holdingSnap = await holdingRef.get()
-  if (!holdingSnap.exists()) return
-  holding = holdingSnap.val() as SBNHolding
-  if (holding.payoutTransactionId || holding.maturedAt) return
+  if (!holdingSnap.exists()) {
+    if (Object.keys(holdingUpdates).length) throw new Error('PAYOUT_NOT_FOUND: SBN tidak ditemukan')
+    return
+  }
+  const storedHolding = holdingSnap.val() as SBNHolding
+  holding = { ...storedHolding, ...holdingUpdates } as SBNHolding
+  if (holding.payoutTransactionId || holding.maturedAt) {
+    if (Object.keys(holdingUpdates).length) await holdingRef.update(holdingUpdates)
+    return
+  }
   const payout = Number(holding.totalFinal ?? (Number(holding.nominal || 0) + Number(holding.netReturn || 0)))
-  if (!Number.isFinite(payout) || payout <= 0) return
+  if (!Number.isFinite(payout) || payout <= 0) {
+    if (Object.keys(holdingUpdates).length) throw new Error('PAYOUT_INVALID: nominal pencairan tidak valid')
+    return
+  }
 
   const txKey = `sbn_payout_${sbnId}`
   const txRef = db.ref(`users/${userId}/transactions/${txKey}`)
   const existing = await txRef.get()
   if (existing.exists()) {
     await holdingRef.update({
+      ...holdingUpdates,
       status: 'matured',
       payoutTransactionId: txKey,
       maturedAt: existing.val().createdAt || new Date().toISOString(),
@@ -212,8 +239,10 @@ export async function payoutMaturedSBN(
       t.type === 'income' &&
       !t.id?.startsWith('sbn_payout_') &&
       !t.tags?.includes('sbn_payout') &&
-      t.description === `SBN jatuh tempo: ${holding.seri}` &&
-      Math.abs(Number(t.amount || 0) - payout) < 1,
+      [storedHolding, holding].some((candidate) => {
+        const amount = Number(candidate.totalFinal ?? (Number(candidate.nominal || 0) + Number(candidate.netReturn || 0)))
+        return t.description === `SBN jatuh tempo: ${candidate.seri}` && Math.abs(Number(t.amount || 0) - amount) < 1
+      }),
   )
   if (legacyPaid || (await db.ref(`users/${userId}/financialRequests/payout-reviews/sbn/${sbnId}`).get()).exists())
     await requirePayoutReview(db, userId, 'sbn', sbnId)
@@ -252,6 +281,7 @@ export async function payoutMaturedSBN(
   }
 
   await db.ref().update({
+    ...Object.fromEntries(Object.entries(holdingUpdates).map(([key, value]) => [`users/${userId}/portfolio/sbn/${sbnId}/${key}`, value])),
     [`users/${userId}/transactions/${txKey}`]: tx,
     [`users/${userId}/portfolio/sbn/${sbnId}/status`]: 'matured',
     [`users/${userId}/portfolio/sbn/${sbnId}/payoutTransactionId`]: txKey,

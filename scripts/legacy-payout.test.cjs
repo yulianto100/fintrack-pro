@@ -79,6 +79,102 @@ for (const scope of ['deposits', 'sbn']) {
     assert.equal(db.writes, 1);
   });
 
+  test(`${scope}: review-required PATCH preserves an active holding and its asset value`, async () => {
+    const active = { ...holding, status: 'active', notes: 'unchanged' };
+    const db = new Database({ portfolio: { [scope]: { new: active } },
+      transactions: { legacy: { id: 'legacy', type: 'income', amount: 110, description } } });
+    const result = await load(`app/api/portfolio/${scope}/route.ts`, db).PATCH(request({ id: 'new', status: 'matured', notes: 'must not commit' }));
+    assert.equal(result.status, 409);
+    assert.deepEqual(db.get(path(`portfolio/${scope}/new`)), active);
+    assert.equal(db.get(path(`transactions/${prefix}_payout_new`)), undefined);
+  });
+
+  test(`${scope}: failed review storage returns an error without changing the holding`, async () => {
+    const active = { ...holding, status: 'active' };
+    const db = new Database({ portfolio: { [scope]: { new: active } },
+      transactions: { legacy: { id: 'legacy', type: 'income', amount: 110, description } } });
+    const originalRef = db.ref.bind(db);
+    db.ref = (relative = '') => {
+      const ref = originalRef(relative);
+      if (relative.includes('/financialRequests/payout-reviews/')) ref.set = async () => { throw new Error('fixture review storage failure'); };
+      return ref;
+    };
+    const result = await load(`app/api/portfolio/${scope}/route.ts`, db).PATCH(request({ id: 'new', status: 'matured' }));
+    assert.ok(result.status >= 400, JSON.stringify(result));
+    assert.equal(result.data.success, false);
+    assert.deepEqual(db.get(path(`portfolio/${scope}/new`)), active);
+    assert.equal(db.get(path(`transactions/${prefix}_payout_new`)), undefined);
+    assert.equal(db.get(path(`financialRequests/payout-reviews/${scope}/new`)), undefined);
+  });
+
+  test(`${scope}: a genuine maturity PATCH applies financial edits to the same payout`, async () => {
+    const active = { ...holding, status: 'active', startDate: '2020-01-01', tenorMonths: 12,
+      ...(scope === 'deposits' ? { interestRate: 12 } : { annualRate: 12, taxRate: 10 }) };
+    const db = new Database({ portfolio: { [scope]: { new: active } }, transactions: {} });
+    const result = await load(`app/api/portfolio/${scope}/route.ts`, db).PATCH(request({ id: 'new', status: 'matured', nominal: 200, notes: 'updated' }));
+    assert.equal(result.status, 200, JSON.stringify(result));
+    assert.equal(db.get(path(`portfolio/${scope}/new/status`)), 'matured');
+    assert.equal(db.get(path(`portfolio/${scope}/new/nominal`)), 200);
+    assert.equal(db.get(path(`portfolio/${scope}/new/notes`)), 'updated');
+    assert.ok(Math.abs(db.get(path(`transactions/${prefix}_payout_new/amount`)) - (scope === 'deposits' ? 219.2 : 221.6)) < 1e-9);
+  });
+
+  test(`${scope}: renaming or changing financial fields cannot hide the stored legacy candidate`, async () => {
+    for (const edits of [scope === 'deposits' ? { bankName: 'Renamed' } : { seri: 'RENAMED' }, { nominal: 200 }]) {
+      const active = { ...holding, status: 'active', startDate: '2020-01-01', tenorMonths: 12,
+        ...(scope === 'deposits' ? { interestRate: 12 } : { annualRate: 12, taxRate: 10 }) };
+      const db = new Database({ portfolio: { [scope]: { new: active } },
+        transactions: { legacy: { id: 'legacy', type: 'income', amount: 110, description } } });
+      const result = await load(`app/api/portfolio/${scope}/route.ts`, db).PATCH(request({ id: 'new', status: 'matured', ...edits }));
+      assert.equal(result.status, 409, JSON.stringify(edits));
+      assert.deepEqual(db.get(path(`portfolio/${scope}/new`)), active);
+      assert.equal(db.get(path(`financialRequests/payout-reviews/${scope}/new/status`)), 'pending');
+      assert.equal(db.get(path(`transactions/${prefix}_payout_new`)), undefined);
+    }
+  });
+
+  test(`${scope}: a legacy candidate matching the proposed value also requires review`, async () => {
+    const active = { ...holding, status: 'active' };
+    const renamedDescription = scope === 'deposits' ? 'Deposito jatuh tempo: Renamed' : 'SBN jatuh tempo: RENAMED';
+    const db = new Database({ portfolio: { [scope]: { new: active } },
+      transactions: { legacy: { id: 'legacy', type: 'income', amount: 110, description: renamedDescription } } });
+    const result = await load(`app/api/portfolio/${scope}/route.ts`, db).PATCH(request({ id: 'new', status: 'matured',
+      ...(scope === 'deposits' ? { bankName: 'Renamed' } : { seri: 'RENAMED' }) }));
+    assert.equal(result.status, 409);
+    assert.deepEqual(db.get(path(`portfolio/${scope}/new`)), active);
+    assert.equal(db.get(path(`transactions/${prefix}_payout_new`)), undefined);
+  });
+
+  test(`${scope}: failed payout commit leaves an active holding unchanged`, async () => {
+    const active = { ...holding, status: 'active' };
+    const db = new Database({ portfolio: { [scope]: { new: active } }, transactions: {} });
+    db.failAt = 1;
+    const result = await load(`app/api/portfolio/${scope}/route.ts`, db).PATCH(request({ id: 'new', status: 'matured' }));
+    assert.ok(result.status >= 400);
+    assert.deepEqual(db.get(path(`portfolio/${scope}/new`)), active);
+    assert.deepEqual(db.get(path('transactions')), {});
+  });
+
+  test(`${scope}: invalid current payout cannot report a successful maturity`, async () => {
+    const active = { ...holding, status: 'active', ...(scope === 'deposits' ? { finalValue: 0 } : { totalFinal: 0 }) };
+    const db = new Database({ portfolio: { [scope]: { new: active } }, transactions: {} });
+    const result = await load(`app/api/portfolio/${scope}/route.ts`, db).PATCH(request({ id: 'new', status: 'matured' }));
+    assert.ok(result.status >= 400);
+    assert.deepEqual(db.get(path(`portfolio/${scope}/new`)), active);
+    assert.deepEqual(db.get(path('transactions')), {});
+  });
+
+  test(`${scope}: busy ledger never reports a confirmed payout`, async () => {
+    const active = { ...holding, status: 'active' };
+    const db = new Database({ portfolio: { [scope]: { new: active } }, transactions: {} });
+    const result = await load(`app/api/portfolio/${scope}/route.ts`, db, {
+      '@/lib/financial-lock': { acquireFinancialLocks: async () => null },
+    }).PATCH(request({ id: 'new', status: 'matured' }));
+    assert.ok(result.status >= 400);
+    assert.deepEqual(db.get(path(`portfolio/${scope}/new`)), active);
+    assert.deepEqual(db.get(path('transactions')), {});
+  });
+
   test(`${scope}: PATCH reports review required instead of a false payout success`, async () => {
     const db = new Database({ portfolio: { [scope]: { new: holding } },
       transactions: { legacy: { id: 'legacy', type: 'income', amount: 110, description } } });

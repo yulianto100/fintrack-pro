@@ -157,25 +157,20 @@ export async function PATCH(request: Request) {
       }
     }
 
-    await getAdminDatabase().ref(`users/${userId}/portfolio/deposits/${id}`).update(updates)
-
-    // When a deposit is marked matured (browser auto-complete flow), trigger the
-    // idempotent server payout right away — the deterministic tx key means the
-    // cron and this route can never double-credit. Fire-and-forget so the
-    // status update itself never fails because of payout issues.
     if (updates.status === 'matured') {
+      const db = getAdminDatabase()
+      const snap = await db.ref(`users/${userId}/portfolio/deposits/${id}`).get()
+      if (!snap.exists()) return NextResponse.json({ success: false, error: 'Deposito tidak ditemukan' }, { status: 404 })
       try {
-        const db   = getAdminDatabase()
-        const snap = await db.ref(`users/${userId}/portfolio/deposits/${id}`).get()
-        if (snap.exists()) {
-          const { payoutMaturedDeposit } = await import('@/lib/notifications')
-          await payoutMaturedDeposit(db, userId, id, snap.val() as Deposit)
-        }
+        const { payoutMaturedDeposit } = await import('@/lib/notifications')
+        await payoutMaturedDeposit(db, userId, id, snap.val() as Deposit, updates)
       } catch (payoutErr) {
         if (payoutErr instanceof Error && payoutErr.message.startsWith('PAYOUT_REVIEW_REQUIRED:'))
           return NextResponse.json({ success: false, code: 'PAYOUT_REVIEW_REQUIRED', error: 'Pencairan lama perlu verifikasi. Saldo tidak ditambah otomatis.' }, { status: 409 })
-        console.warn('[PATCH /api/portfolio/deposits] payout deferred to cron:', payoutErr)
+        throw payoutErr
       }
+    } else {
+      await getAdminDatabase().ref(`users/${userId}/portfolio/deposits/${id}`).update(updates)
     }
 
     return NextResponse.json({ success: true })

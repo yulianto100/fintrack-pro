@@ -125,23 +125,21 @@ export async function PATCH(request: Request) {
       }
     }
 
-    await getAdminDatabase().ref(`users/${userId}/portfolio/sbn/${id}`).update({ ...updates, updatedAt: new Date().toISOString() })
-
-    // Marking a holding matured triggers the idempotent server payout right
-    // away — the browser no longer creates the income row itself.
+    updates.updatedAt = new Date().toISOString()
     if (updates.status === 'matured') {
+      const db = getAdminDatabase()
+      const snap = await db.ref(`users/${userId}/portfolio/sbn/${id}`).get()
+      if (!snap.exists()) return NextResponse.json({ success: false, error: 'SBN tidak ditemukan' }, { status: 404 })
       try {
-        const db = getAdminDatabase()
-        const snap = await db.ref(`users/${userId}/portfolio/sbn/${id}`).get()
-        if (snap.exists()) {
-          const { payoutMaturedSBN } = await import('@/lib/notifications')
-          await payoutMaturedSBN(db, userId, id, snap.val() as SBNHolding)
-        }
+        const { payoutMaturedSBN } = await import('@/lib/notifications')
+        await payoutMaturedSBN(db, userId, id, snap.val() as SBNHolding, updates)
       } catch (payoutErr) {
         if (payoutErr instanceof Error && payoutErr.message.startsWith('PAYOUT_REVIEW_REQUIRED:'))
           return NextResponse.json({ success: false, code: 'PAYOUT_REVIEW_REQUIRED', error: 'Pencairan lama perlu verifikasi. Saldo tidak ditambah otomatis.' }, { status: 409 })
-        console.warn('[PATCH /api/portfolio/sbn] payout deferred to cron:', payoutErr)
+        throw payoutErr
       }
+    } else {
+      await getAdminDatabase().ref(`users/${userId}/portfolio/sbn/${id}`).update(updates)
     }
 
     return NextResponse.json({ success: true })
