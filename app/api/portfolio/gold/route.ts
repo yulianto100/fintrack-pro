@@ -8,6 +8,7 @@ import { calcGoldSellProfit } from '@/lib/investment-calculator'
 import { creditInvestmentSale } from '@/lib/notifications'
 import type { GoldHolding, WalletType } from '@/types'
 import { todayDateKey } from '@/lib/date-key'
+import { purchaseInvestment } from '@/lib/investment-purchase'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -77,6 +78,10 @@ export async function POST(request: Request) {
       holding.buyPrice = parsedBuyPrice
     }
 
+    if (body.funding) {
+      const result = await purchaseInvestment(db, userId, 'gold', { ...holding, id: newRef.key! }, parsedGrams * parsedBuyPrice, body.funding, requestId)
+      return NextResponse.json(result.body, { status: result.status })
+    }
     await newRef.set(holding)
     return NextResponse.json({ success: true, data: holding }, { status: 201 })
   } catch (err) {
@@ -119,6 +124,9 @@ export async function PATCH(request: Request) {
       const saleKey = requestId
         ? `gold_sale_${id}_${createHash('sha256').update(`${userId}\0${requestId}`).digest('hex').slice(0, 24)}`
         : `gold_sale_${id}_${Date.now()}`
+      const receiptPath = `users/${userId}/financialRequests/investment-sales/${saleKey}`
+      const receipt = await db.ref(receiptPath).get()
+      if (receipt.exists()) return NextResponse.json({ ...receipt.val(), replayed: true })
       const priorSale = await db.ref(`users/${userId}/transactions/${saleKey}`).get()
       if (priorSale.exists()) {
         return NextResponse.json({
@@ -158,20 +166,21 @@ export async function PATCH(request: Request) {
         updates[`users/${userId}/portfolio/gold/${id}/updatedAt`] = new Date().toISOString()
       }
 
-      await db.ref().update(updates)
+      const result = {
+        success: true, deleted: remainingGrams <= 0.0001, realizedProfit,
+        ...(remainingGrams > 0.0001 && { remainingGrams }),
+        proceeds, transactionId: saleKey,
+      }
+      updates[receiptPath] = result
       await creditInvestmentSale(db, userId, saleKey, {
         amount: proceeds,
         description: `Hasil jual emas ${holding.source} (${gramsToSell}gr @ Rp ${parsedSellPrice.toLocaleString('id-ID')}/gr)`,
         wallet,
         walletAccountId: typeof targetWalletAccountId === 'string' && targetWalletAccountId ? targetWalletAccountId : undefined,
         tag: 'gold_sale',
-      })
+      }, updates)
 
-      return NextResponse.json({
-        success: true, deleted: remainingGrams <= 0.0001, realizedProfit,
-        ...(remainingGrams > 0.0001 && { remainingGrams }),
-        proceeds, transactionId: saleKey,
-      })
+      return NextResponse.json(result)
       } finally {
         await releaseLock().catch(() => {})
       }

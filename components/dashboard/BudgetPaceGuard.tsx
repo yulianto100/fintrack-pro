@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
+import { useBalanceVisibility } from '@/hooks/useBalanceVisibility'
 import Link from 'next/link'
 import { ChevronRight } from 'lucide-react'
 import type { Transaction, BudgetStatus } from '@/types'
@@ -16,11 +17,12 @@ const TONE: Record<PaceStatus, { bg: string; text: string; border: string }> = {
 }
 
 export function BudgetPaceGuard({ transactions, budgets }: { transactions: Transaction[]; budgets: BudgetStatus[] }) {
+  const { hidden } = useBalanceVisibility()
   const now = useMemo(() => new Date(), [])
   const paces = useMemo(() => getBudgetPace(budgets, transactions, now), [budgets, transactions, now])
   const actionable = useMemo(() => paces.filter((p) => p.status === 'critical' || p.status === 'over_pace' || p.status === 'warn'), [paces])
 
-  if (actionable.length === 0) return null
+  if (hidden || actionable.length === 0) return null
 
   const first = actionable[0]
   const tone = TONE[first.status]

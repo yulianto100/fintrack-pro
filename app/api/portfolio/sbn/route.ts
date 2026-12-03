@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { purchaseInvestment } from '@/lib/investment-purchase'
 import { createHash } from 'node:crypto'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
@@ -76,6 +77,10 @@ export async function POST(request: Request) {
       notes: notes || '',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
+    }
+    if (body.funding) {
+      const result = await purchaseInvestment(db, userId, 'sbn', holding, parsedNominal, body.funding, requestId)
+      return NextResponse.json(result.body, { status: result.status })
     }
     await newRef.set(holding)
     return NextResponse.json({ success: true, data: holding }, { status: 201 })

@@ -112,7 +112,7 @@ export function NetWorthCard({
             </span>
             <span className="min-w-0">
               <span className="block text-[11px] font-medium leading-tight" style={{ color: dashboardColors.muted }}>
-                {isMonthlyUp ? 'Naik dibanding bulan lalu' : 'Turun dibanding bulan lalu'}
+                {isMonthlyUp ? 'Surplus transaksi bulan ini' : 'Defisit transaksi bulan ini'}
               </span>
               <span className="block truncate text-[13px] font-bold leading-snug">
                 {isMonthlyUp ? '+' : '-'}{formatCurrency(Math.abs(monthlyChange))}

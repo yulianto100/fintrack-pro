@@ -1,4 +1,8 @@
 import { NextResponse } from 'next/server'
+import { getServerSession } from 'next-auth'
+import { authOptions } from '@/lib/auth'
+import { consumeRateLimit } from '@/lib/rate-limit'
+import { POST as batchPrices } from '../batch/route'
 import { getServerCache, setServerCache } from '@/lib/cache'
 import type { StockPrice } from '@/types'
 import { getZpiClient, normalizeIdxSymbol, stripIdxSuffix, type ZpiYahooQuoteItem, type ZpiYahooQuoteResponse } from '@/lib/zpi'
@@ -120,7 +124,13 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ symbol: string }> }
 ) {
+  const session = await getServerSession(authOptions)
+  if (!session?.user?.id) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+  if (!await consumeRateLimit('stock-quotes', session.user.id, 30, 60_000))
+    return NextResponse.json({ success: false, error: 'Terlalu banyak permintaan harga' }, { status: 429 })
   const symbol = (await params).symbol.toUpperCase()
+  if (!/^[A-Z0-9^][A-Z0-9.^-]{0,19}$/.test(symbol))
+    return NextResponse.json({ success: false, error: 'Simbol tidak valid' }, { status: 400 })
   const cacheKey = `stock_${symbol}`
   
   // Check cache
@@ -152,37 +162,5 @@ export async function GET(
 
 // Batch fetch multiple stocks
 export async function POST(request: Request) {
-  try {
-    const { symbols } = await request.json()
-    
-    if (!Array.isArray(symbols) || symbols.length === 0) {
-      return NextResponse.json({ success: false, error: 'symbols array required' }, { status: 400 })
-    }
-    
-    const results = await Promise.allSettled(
-      symbols.map(async (symbol: string) => {
-        const cacheKey = `stock_${symbol.toUpperCase()}`
-        const cached = getServerCache<StockPrice>(cacheKey)
-        if (cached) return { symbol, data: cached, cached: true }
-        
-        const data = await fetchStockPrice(symbol)
-        if (data) setServerCache(cacheKey, data, CACHE_TTL)
-        return { symbol, data, cached: false }
-      })
-    )
-    
-    const prices: Record<string, StockPrice | null> = {}
-    results.forEach((result, index) => {
-      const symbol = symbols[index].toUpperCase()
-      if (result.status === 'fulfilled') {
-        prices[symbol] = result.value.data
-      } else {
-        prices[symbol] = null
-      }
-    })
-    
-    return NextResponse.json({ success: true, data: prices })
-  } catch (error) {
-    return NextResponse.json({ success: false, error: 'Failed to fetch stock prices' }, { status: 500 })
-  }
+  return batchPrices(request)
 }

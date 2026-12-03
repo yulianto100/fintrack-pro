@@ -3,7 +3,8 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import bcrypt from 'bcryptjs'
-import { emailHashKey, legacyEmailKey } from '@/lib/email-index'
+import { emailHashKey, legacyEmailKey, findDuplicateEmailUid } from '@/lib/email-index'
+import { claimIdentity } from '@/lib/identity-claim'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -27,6 +28,8 @@ export async function POST(request: Request) {
   try {
     const { newPassword, confirmPassword } = await request.json()
 
+    if (typeof newPassword !== 'string' || typeof confirmPassword !== 'string' || Buffer.byteLength(newPassword, 'utf8') > 72)
+      return NextResponse.json({ success: false, error: 'Password harus teks maksimal 72 byte' }, { status: 400 })
     if (!newPassword || !confirmPassword)
       return NextResponse.json({ success: false, error: 'Semua field wajib diisi' }, { status: 400 })
     if (newPassword.length < 8)
@@ -47,24 +50,29 @@ export async function POST(request: Request) {
     const profile     = profileSnap.exists() ? profileSnap.val() : {}
     const email       = auth.email || profile.email || ''
 
-    const passwordHash = await bcrypt.hash(newPassword, 12)
-
-    // Update (or create) auth node with password
-    await db.ref(`users/${userId}/auth`).update({
-      passwordHash,
-      email: email,
-      updatedAt: new Date().toISOString(),
-    })
-
-    // If email exists, also register email index so user can login with email+password
-    if (email) {
-      const normEmail = email.toLowerCase()
+    if (!email) return NextResponse.json({ success: false, error: 'Email akun tidak tersedia' }, { status: 400 })
+    const normEmail = email.toLowerCase().trim()
+    const duplicate = await findDuplicateEmailUid(db, normEmail)
+    if (duplicate && duplicate !== userId)
+      return NextResponse.json({ success: false, error: 'Email sudah digunakan akun lain' }, { status: 409 })
+    const claim = await claimIdentity(db, userId, normEmail)
+    if (!claim) return NextResponse.json({ success: false, error: 'Email sudah digunakan akun lain' }, { status: 409 })
+    try {
+      const passwordHash = await bcrypt.hash(newPassword, 12)
       const legacyKey = legacyEmailKey(normEmail)
-      const emailIdx = await db.ref(`emailIndex/${legacyKey}`).get()
-      await db.ref(`emailIndex/${emailHashKey(normEmail)}`).set(userId)
-      if (!emailIdx.exists()) {
-        await db.ref(`emailIndex/${legacyKey}`).set(userId)
-      }
+      const legacy = await db.ref(`emailIndex/${legacyKey}`).get()
+      await db.ref().update({
+        [`users/${userId}/auth/passwordHash`]: passwordHash,
+        [`users/${userId}/auth/email`]: normEmail,
+        [`users/${userId}/auth/sessionVersion`]: Date.now(),
+        [`users/${userId}/auth/updatedAt`]: new Date().toISOString(),
+        [`emailIndex/${emailHashKey(normEmail)}`]: userId,
+        ...(!legacy.exists() || legacy.val() === userId ? { [`emailIndex/${legacyKey}`]: userId } : {}),
+        ...claim.activeUpdates(),
+      })
+    } catch (error) {
+      await claim.release().catch(() => {})
+      throw error
     }
 
     return NextResponse.json({ success: true, message: 'Password berhasil di-set! Sekarang kamu bisa login dengan email & password.' })

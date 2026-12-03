@@ -58,13 +58,18 @@ export function useStockPrices(symbols: string[]) {
   const fetch_ = useCallback(async () => {
     if (symbols.length === 0) { setLoading(false); return }
     try {
-      const res  = await fetch('/api/prices/stock/batch', {
-        method:  'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ symbols }),
-      })
-      const json = await res.json()
-      if (json.success) setStockPrices(json.data as Record<string, StockPrice | null>)
+      const unique = [...new Set(symbols)]
+      const prices: Record<string, StockPrice | null> = {}
+      for (let i = 0; i < unique.length; i += 50) {
+        const res = await fetch('/api/prices/stock/batch', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ symbols: unique.slice(i, i + 50) }),
+        })
+        const json = await res.json()
+        if (!res.ok || !json.success) throw new Error(json.error || 'Harga saham tidak tersedia')
+        Object.assign(prices, json.data)
+      }
+      setStockPrices(prices)
     } catch (err) {
       console.error('[useStockPrices]', err)
     } finally {

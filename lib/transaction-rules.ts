@@ -3,6 +3,11 @@ import type { Transaction } from '../types'
 type TransactionLike = Pick<Transaction, 'type'> &
   Partial<Pick<Transaction, 'paymentMethod' | 'tags' | 'categoryId'>>
 
+export function isDomainTransaction(tx: Partial<Transaction>): boolean {
+  return Boolean(tx.loanId || tx.type?.startsWith('loan_') || tx.tags?.includes('bill') ||
+    tx.tags?.includes('investasi') || tx.tags?.includes('stock_sale') || tx.tags?.includes('gold_sale'))
+}
+
 export function isCreditCardPurchase(tx: TransactionLike): boolean {
   return tx.type === 'credit_expense' || (tx.type === 'expense' && tx.paymentMethod === 'credit_card')
 }

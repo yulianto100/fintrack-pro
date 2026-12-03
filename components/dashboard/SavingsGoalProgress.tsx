@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
+import { useBalanceVisibility } from '@/hooks/useBalanceVisibility'
 import Link from 'next/link'
 import { ChevronRight, Target } from 'lucide-react'
 import { useApiList } from '@/hooks/useApiData'
@@ -16,6 +17,8 @@ interface Props {
 }
 
 export function SavingsGoalProgress({ transactions }: Props) {
+  const { hidden } = useBalanceVisibility()
+  const money = (value: number) => hidden ? '••••••' : formatCurrency(value).replace(/\s/g, '')
   const { data: goals } = useApiList<Goal>('/api/goals', { refreshMs: 60000 })
 
   const totals = useMemo(() => {
@@ -45,7 +48,7 @@ export function SavingsGoalProgress({ transactions }: Props) {
           <div className="min-w-0 flex-1">
             <p className="text-[11px] font-medium" style={{ color: dashboardColors.muted }}>{totals.count} target aktif</p>
             <p className="truncate text-sm font-bold leading-tight" style={{ color: dashboardColors.text }}>
-              {progressPct >= 100 ? 'Seluruh target tercapai 🎉' : `Sisa ${formatCurrency(remaining).replace(/\s/g, '')}`}
+              {progressPct >= 100 ? 'Seluruh target tercapai 🎉' : `Sisa ${money(remaining)}`}
             </p>
           </div>
         </div>
@@ -53,10 +56,10 @@ export function SavingsGoalProgress({ transactions }: Props) {
         <div>
           <div className="mb-1 flex items-baseline justify-between gap-2">
             <p className="text-lg font-bold" style={{ color: tone }}>
-              {formatCurrency(totals.current).replace(/\s/g, '')}
+              {money(totals.current)}
             </p>
             <p className="text-[11px]" style={{ color: dashboardColors.muted }}>
-              dari {formatCurrency(totals.target).replace(/\s/g, '')}
+              dari {money(totals.target)}
             </p>
           </div>
           <div className="h-2 overflow-hidden rounded-full" style={{ background: 'rgba(255,255,255,0.08)' }}>
@@ -69,7 +72,7 @@ export function SavingsGoalProgress({ transactions }: Props) {
           <div>
             <p className="text-[10px]" style={{ color: dashboardColors.muted }}>Bulan ini</p>
             <p className="text-sm font-bold" style={{ color: savings.saved >= 0 ? 'var(--accent)' : 'var(--red)' }}>
-              {savings.saved >= 0 ? '+' : '-'}{formatCurrency(Math.abs(savings.saved)).replace(/\s/g, '')}
+              {savings.saved >= 0 ? '+' : '-'}{money(Math.abs(savings.saved))}
             </p>
           </div>
           <p className="text-[10px] text-right" style={{ color: dashboardColors.muted }}>

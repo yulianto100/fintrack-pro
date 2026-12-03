@@ -100,27 +100,15 @@ export function parseDate(raw: string): string | null {
 /** Parse an amount string: handles "1.000.000", "1,000,000", "Rp 500.000", negatives */
 export function parseAmount(raw: string): number {
   if (!raw) return 0
-  // Remove currency prefixes, spaces, quotes
-  let clean = raw.trim().replace(/['"RpIDR\s]/gi, '')
-  // Remove thousands separators (dots before 3 digits at end) — Indonesian style
-  // "1.000.000" → "1000000", "1,000,000" → "1000000"
-  // Detect separator style by position of last separator
-  const dotIdx   = clean.lastIndexOf('.')
-  const commaIdx = clean.lastIndexOf(',')
-
-  if (dotIdx > commaIdx) {
-    // dot is decimal separator (European) — unlikely in IDR but handle it
-    clean = clean.replace(/,/g, '').replace('.', '___').replace(/\./g, '').replace('___', '.')
-  } else if (commaIdx > dotIdx) {
-    // comma is decimal separator: "1.000,50" → "1000.50"
-    clean = clean.replace(/\./g, '').replace(',', '.')
-  } else {
-    // No decimal: just remove dots and commas as thousands separators
-    clean = clean.replace(/[.,]/g, '')
-  }
-
-  const num = parseFloat(clean)
-  return isNaN(num) ? 0 : num
+  let clean = raw.trim().replace(/^(?:Rp\.?|IDR)\s*/i, '').replace(/\s/g, '')
+  const sign = clean.startsWith('-') ? -1 : 1
+  clean = clean.replace(/^[+-]/, '')
+  if (/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(clean)) clean = clean.replace(/\./g, '').replace(',', '.')
+  else if (/^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$/.test(clean)) clean = clean.replace(/,/g, '')
+  else if (/^\d+(?:[.,]\d{1,2})?$/.test(clean)) clean = clean.replace(',', '.')
+  else return 0
+  const num = Number(clean) * sign
+  return Number.isFinite(num) ? num : 0
 }
 
 /** Smart keyword categorization for bank mutations */

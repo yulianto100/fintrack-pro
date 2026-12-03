@@ -83,16 +83,18 @@ export function CsvImporter({ onDone }: { onDone?: () => void }) {
       if (!dateStr) continue
 
       let amount = 0
+      let rawAmount = ''
       // Mode 1: separate debit/credit columns
       if (mapping.debitAmount && mapping.creditAmount) {
         const debit  = parseAmount(row[mapping.debitAmount]  || '')
         const credit = parseAmount(row[mapping.creditAmount] || '')
-        if      (credit > 0) amount =  credit
-        else if (debit  > 0) amount = -debit
+        if (credit > 0) { amount = credit; rawAmount = row[mapping.creditAmount] || '' }
+        else if (debit > 0) { amount = -debit; rawAmount = row[mapping.debitAmount] || '' }
       }
       // Mode 2: single amount column
       else if (mapping.amount) {
         const raw = row[mapping.amount] || ''
+        rawAmount = raw
         amount = parseAmount(raw)
         // Detect debit/credit marker if present
         if (mapping.isDebit) {
@@ -112,6 +114,7 @@ export function CsvImporter({ onDone }: { onDone?: () => void }) {
         date:        dateStr,
         description: desc,
         amount:      Math.abs(amount),
+        rawAmount,
         type:        smart.type !== 'transfer' ? smart.type : type,
         category:    smart.category,
         wallet,

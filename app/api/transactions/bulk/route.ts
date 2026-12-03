@@ -5,6 +5,7 @@ import { getAdminDatabase, getAdminStorageBucket } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { Transaction } from '@/types'
 import { safeNum } from '@/lib/utils'
+import { isDomainTransaction } from '@/lib/transaction-rules'
 
 export const runtime = 'nodejs'
 
@@ -56,7 +57,7 @@ export async function DELETE(request: Request) {
         if (!snap.exists()) continue
 
         const tx = snap.val() as Transaction
-        if (tx.isExternalTransfer) {
+        if (tx.isExternalTransfer || isDomainTransaction(tx)) {
           failed.push(id)
           continue
         }
@@ -138,7 +139,7 @@ export async function PATCH(request: Request) {
         }
 
         const tx = snap.val() as Transaction
-        if (tx.isExternalTransfer) {
+        if (tx.isExternalTransfer || isDomainTransaction(tx)) {
           failed.push(id)
           continue
         }

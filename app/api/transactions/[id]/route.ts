@@ -6,6 +6,7 @@ import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { availableBalanceForEdit, inferOpeningBalance } from '@/lib/wallet-balance'
 import type { Transaction, WalletType } from '@/types'
 import { isValidDateKey, safeNum } from '@/lib/utils'
+import { isDomainTransaction } from '@/lib/transaction-rules'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -45,8 +46,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (!snap.exists()) return NextResponse.json({ success: false, error: 'Transaksi tidak ditemukan' }, { status: 404 })
 
     const original: Transaction = snap.val()
-    if (original.isExternalTransfer) {
-      return NextResponse.json({ success: false, error: 'Transfer antar-user tidak dapat diubah' }, { status: 409 })
+    if (original.isExternalTransfer || isDomainTransaction(original)) {
+      return NextResponse.json({ success: false, error: 'Ubah atau batalkan transaksi terkait lewat fitur asalnya' }, { status: 409 })
     }
 
     // ── Resolve effective type ────────────────────────────────────────────────
@@ -59,7 +60,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       (original.type === 'credit_expense' && !bodyIsWallet) ||
       (body.type === 'expense' && body.paymentMethod === 'credit_card')
 
-    const resolvedType = isCreditCardEdit ? 'credit_expense' : (body.type || original.type)
+    if (body.type !== undefined && !['income', 'expense', 'transfer', 'credit_expense'].includes(body.type))
+      return NextResponse.json({ success: false, error: 'Tipe transaksi tidak valid' }, { status: 400 })
+    const resolvedType = isCreditCardEdit ? 'credit_expense' :
+      original.type === 'credit_expense' && bodyIsWallet ? 'expense' : (body.type || original.type)
 
     // ── Build update payload (whitelisted) ────────────────────────────────────
     // A raw `{ ...body }` spread lets a client rewrite userId, id, or
@@ -154,6 +158,15 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
     if (isCreditCardEdit) {
       const newCreditCardId = body.creditCardId || original.creditCardId
+      if (!newCreditCardId)
+        return NextResponse.json({ success: false, error: 'Kartu kredit wajib dipilih' }, { status: 400 })
+      const targetCard = await db.ref(`users/${userId}/creditCards/${newCreditCardId}`).get()
+      if (!targetCard.exists())
+        return NextResponse.json({ success: false, error: 'Kartu kredit tidak ditemukan' }, { status: 400 })
+      const amount = updatePayload.amount !== undefined ? safeNum(updatePayload.amount) : safeNum(original.amount)
+      const previousCharge = original.type === 'credit_expense' && original.creditCardId === newCreditCardId ? safeNum(original.amount) : 0
+      if (safeNum(targetCard.val().used) - previousCharge + amount > safeNum(targetCard.val().limit))
+        return NextResponse.json({ success: false, error: 'Melebihi limit kartu kredit' }, { status: 400 })
       const oldCreditCardId = original.creditCardId
       const newAmount       = body.amount !== undefined ? safeNum(body.amount) : safeNum(original.amount)
       const oldAmount       = safeNum(original.amount)
@@ -196,8 +209,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
       // Also carry over credit card fields from original if not provided in body
       if (!updatePayload.creditCardId && original.creditCardId) {
-        updatePayload.creditCardId   = original.creditCardId
-        updatePayload.creditCardName = original.creditCardName
+        updatePayload.creditCardId = original.creditCardId
+        if (typeof original.creditCardName === 'string') updatePayload.creditCardName = original.creditCardName
       }
       // Ensure paymentMethod is correct
       updatePayload.paymentMethod = 'credit_card'
@@ -209,11 +222,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       original.type === 'transfer' &&
       (original.categoryId === 'credit_card_payment' || original.tags?.includes('credit_card_payment'))
 
-    if (isCCPaymentEdit && body.creditCardId) {
-      // Rebuild tags to reference the new target card
-      updatePayload.tags = ['credit_card_payment', `cc_${body.creditCardId}`]
-      // Update creditCard used: refund old card, charge new card
-      const newCreditCardId = body.creditCardId
+    if (isCCPaymentEdit) {
+      const newCreditCardId = body.creditCardId || original.creditCardId
+      updatePayload.tags = ['credit_card_payment', `cc_${newCreditCardId}`]
       const oldCreditCardId = original.creditCardId
       const newAmount       = body.amount !== undefined ? safeNum(body.amount) : safeNum(original.amount)
       const oldAmount       = safeNum(original.amount)
@@ -267,6 +278,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       }
     }
 
+    dbUpdates[`users/${userId}/transactions/${(await params).id}`] = { ...original, ...updatePayload }
     // Commit atomically
     await db.ref().update(dbUpdates)
 
@@ -298,8 +310,8 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     const snap = await ref.get()
     if (snap.exists()) {
       const tx: Transaction = snap.val()
-      if (tx.isExternalTransfer) {
-        return NextResponse.json({ success: false, error: 'Transfer antar-user tidak dapat dihapus' }, { status: 409 })
+      if (tx.isExternalTransfer || isDomainTransaction(tx)) {
+        return NextResponse.json({ success: false, error: 'Ubah atau batalkan transaksi terkait lewat fitur asalnya' }, { status: 409 })
       }
       await deleteTransactionAttachment(userId, (await params).id, tx)
       const isCCPayment = (tx.tags || []).includes('credit_card_payment') || tx.categoryId === 'credit_card_payment'

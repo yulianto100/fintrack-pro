@@ -5,6 +5,7 @@ import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import type { ReksadanaHolding, Transaction } from '@/types'
 import { todayDateKey } from '@/lib/date-key'
+import { purchaseInvestment } from '@/lib/investment-purchase'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -69,6 +70,10 @@ export async function POST(request: Request) {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     }
+    if (body.funding) {
+      const result = await purchaseInvestment(db, userId, 'reksadana', holding, parsedUnit * parsedBuyNAV, body.funding, requestId)
+      return NextResponse.json(result.body, { status: result.status })
+    }
     await newRef.set(holding)
     return NextResponse.json({ success: true, data: holding }, { status: 201 })
   } catch (err) {
@@ -113,51 +118,8 @@ export async function DELETE(request: Request) {
     const id = url.searchParams.get('id')
     if (!id) return NextResponse.json({ success: false, error: 'id wajib diisi' }, { status: 400 })
 
-    // Cash-out is created HERE, server-side and idempotently (deterministic tx
-    // key), before the holding is removed. The browser only sends DELETE, so a
-    // failed tx can never delete the holding without paying out — or pay out
-    // twice on a retry.
-    const db = getAdminDatabase()
-    const holdRef = db.ref(`users/${userId}/portfolio/reksadana/${id}`)
-    const snap = await holdRef.get()
-    if (!snap.exists()) return NextResponse.json({ success: true, alreadyGone: true })
-
-    const h = snap.val() as ReksadanaHolding
-    // NAV preference: the client may pass the NAV it displayed (validated);
-    // otherwise fall back to the stored currentNAV. Never trust blindly.
-    const rawNav = Number(url.searchParams.get('nav'))
-    const storedNav = Number(h.currentNAV)
-    const nav = Number.isFinite(rawNav) && rawNav > 0 ? rawNav : storedNav
-    const payout = Number.isFinite(nav) && nav > 0 ? Math.round(h.unit * nav) : 0
-
-    const txKey = `reksadana_cashout_${id}`
-    const updates: Record<string, unknown> = {}
-    if (payout > 0) {
-      const txRef = db.ref(`users/${userId}/transactions/${txKey}`)
-      const txSnap = await txRef.get()
-      if (!txSnap.exists()) {
-        const now = new Date().toISOString()
-        const tx: Transaction = {
-          id: txKey,
-          userId,
-          type: 'income',
-          amount: payout,
-          categoryId: 'reksadana_cashout',
-          categoryName: 'Investasi',
-          categoryIcon: '📈',
-          description: `Pencairan reksadana: ${h.productName}`,
-          date: now.slice(0, 10),
-          wallet: 'bank',
-          tags: ['reksadana_cashout'],
-          createdAt: now,
-          updatedAt: now,
-        }
-        updates[`users/${userId}/transactions/${txKey}`] = tx
-      }
-    }
-    await db.ref().update(updates)
-    await holdRef.remove()
-    return NextResponse.json({ success: true, payout })
+    await getAdminDatabase().ref(`users/${userId}/portfolio/reksadana/${id}`).remove()
+    return NextResponse.json({ success: true })
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
   }

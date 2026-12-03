@@ -23,21 +23,6 @@ const RD_TYPES: { value: ReksadanaType; label: string; icon: string; color: stri
 ]
 const rdTypeMap = Object.fromEntries(RD_TYPES.map((t) => [t.value, t]))
 
-// Simulated NAB growth rates per type (annual % for demo)
-const NAB_SIM: Record<ReksadanaType, number> = {
-  pasar_uang:       5.5,
-  pendapatan_tetap: 8.0,
-  campuran:         10.0,
-  saham:            13.0,
-  indeks:           11.5,
-}
-
-function simulateCurrentNAV(buyNAV: number, buyDate: string, type: ReksadanaType): number {
-  const days     = Math.max(0, (Date.now() - new Date(buyDate).getTime()) / 86400000)
-  const annualR  = NAB_SIM[type] / 100
-  return buyNAV * Math.pow(1 + annualR, days / 365)
-}
-
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 function Field({ label, required, error, children }: {
   label: string; required?: boolean; error?: string; children: React.ReactNode
@@ -118,12 +103,7 @@ export default function ReksadanaPage() {
   const [newNAV,       setNewNAV      ] = useState('')
   const [updatingNAV,  setUpdatingNAV ] = useState(false)
 
-  // NAV is auto-simulated if not manually updated
-  const getEffectiveNAV = (h: ReksadanaHolding) => {
-    // If currentNAV was manually set and differs from buyNAV, trust it
-    if (h.currentNAV && h.currentNAV !== h.buyNAV) return h.currentNAV
-    return simulateCurrentNAV(h.buyNAV, h.buyDate, h.type)
-  }
+  const getEffectiveNAV = (h: ReksadanaHolding) => h.currentNAV || h.buyNAV
 
   // Validate
   const validate = (f: typeof form) => {
@@ -156,8 +136,7 @@ export default function ReksadanaPage() {
     setErrors({})
     setSaving(true)
     try {
-      // Auto-simulate currentNAV on add
-      const simNAV = simulateCurrentNAV(parseFloat(form.buyNAV), form.buyDate, form.type)
+      const simNAV = parseFloat(form.buyNAV)
       const res = await fetch('/api/portfolio/reksadana', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...form, currentNAV: simNAV, requestId: addRequestIdRef.current }),
@@ -193,7 +172,7 @@ export default function ReksadanaPage() {
     setEditErrors({})
     setEditSaving(true)
     try {
-      const simNAV = simulateCurrentNAV(parseFloat(editForm.buyNAV), editForm.buyDate, editForm.type)
+      const simNAV = parseFloat(editForm.buyNAV)
       const res = await fetch('/api/portfolio/reksadana', {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -218,15 +197,11 @@ export default function ReksadanaPage() {
   }
 
   const doDelete = async (id: string) => {
-    // The cash-out income row is created server-side (idempotent) by the
-    // DELETE handler — pass the NAV we displayed so the payout matches it.
-    const h = (holdings || []).find((x) => x.id === id)
-    const nav = h ? getEffectiveNAV(h) : null
     try {
-      const res = await fetch(`/api/portfolio/reksadana?id=${id}${nav ? `&nav=${nav}` : ''}`, { method: 'DELETE' })
+      const res = await fetch(`/api/portfolio/reksadana?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
-      if (json.payout > 0) toast.success(`💰 ${formatCurrency(json.payout)} masuk ke Bank`, { duration: 4000 })
+      // Deleting a record is not a real cash-out.
       // Sync wallet account balances so stored balance reflects the proceeds immediately
       try { await fetch('/api/wallet-accounts/sync', { method: 'POST' }) } catch { /* silent */ }
       window.dispatchEvent(new CustomEvent('fintrack:wallet-updated'))
@@ -238,7 +213,7 @@ export default function ReksadanaPage() {
 
   const handleDelete = (id: string) => {
     const holding = (holdings || []).find((h) => h.id === id)
-    toastConfirm(`Hapus ${holding?.productName || 'reksadana'}?`, () => doDelete(id))
+    toastConfirm(`Hapus catatan ${holding?.productName || 'reksadana'}? Saldo tidak bertambah. Catat pencairan nyata secara terpisah.`, () => doDelete(id))
   }
 
   const handleUpdateNAV = async () => {
@@ -298,7 +273,7 @@ export default function ReksadanaPage() {
       <div className="flex items-center justify-between mb-5">
         <div>
           <h1 className="text-xl font-display font-bold" style={{ color: 'var(--text-primary)' }}>📦 Reksadana</h1>
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>NAB otomatis · update manual tersedia</p>
+          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>NAB tercatat · perbarui sesuai sumber resmi</p>
         </div>
         <button onClick={() => setShowAdd(true)} className="btn-primary px-4 py-2 flex items-center gap-1.5 text-sm">
           <Plus size={16} /> Tambah
@@ -310,7 +285,7 @@ export default function ReksadanaPage() {
         <div className="glass-card p-5 mb-5" style={{ borderColor: 'rgba(99,179,237,0.2)' }}>
           <div className="flex flex-col gap-3">
             <div>
-              <p className="text-xs mb-0.5" style={{ color: 'var(--text-muted)' }}>Nilai Pasar</p>
+              <p className="text-xs mb-0.5" style={{ color: 'var(--text-muted)' }}>Nilai Tercatat</p>
               <p className="text-2xl font-display font-bold" style={{ color: 'var(--blue)', letterSpacing: hidden ? 2 : 'normal' }}>
                 {hidden ? MASKED : formatCurrency(totals.totalValue)}
               </p>
@@ -384,7 +359,7 @@ export default function ReksadanaPage() {
                         {isSimulated && (
                           <span className="text-[9px] px-1.5 py-0.5 rounded-full flex items-center gap-0.5"
                             style={{ background: 'rgba(245,158,11,0.10)', color: '#f59e0b' }}>
-                            <Zap size={8} /> Simulasi
+                            <Zap size={8} /> NAB beli
                           </span>
                         )}
                       </div>
@@ -415,7 +390,7 @@ export default function ReksadanaPage() {
                     { label: 'Unit',         value: hidden ? MASKED : `${formatNumber(h.unit, 4)} unit`,  color: 'var(--text-secondary)' },
                     { label: 'NAB Beli',     value: hidden ? MASKED : `${formatCurrency(h.buyNAV)}/unit`, color: 'var(--text-secondary)' },
                     { label: `NAB Kini${isSimulated ? ' (sim)' : ''}`, value: hidden ? MASKED : `${formatCurrency(nav)}/unit`, color: 'var(--blue)' },
-                    { label: 'Nilai Pasar',  value: hidden ? MASKED : formatCurrency(currentValue),        color: 'var(--blue)'           },
+                    { label: 'Nilai Tercatat',  value: hidden ? MASKED : formatCurrency(currentValue),        color: 'var(--blue)'           },
                     { label: 'Modal',        value: hidden ? MASKED : formatCurrency(costBasis),            color: 'var(--text-secondary)' },
                   ].map((row, i, arr) => (
                     <div key={row.label}
@@ -500,7 +475,7 @@ export default function ReksadanaPage() {
               <div className="flex items-start gap-2 p-3 rounded-xl" style={{ background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.14)' }}>
                 <Zap size={13} color="#f59e0b" style={{ marginTop: 1, flexShrink: 0 }} />
                 <p className="text-xs" style={{ color: '#d97706' }}>
-                  NAB kini dihitung otomatis berdasarkan jenis & tanggal beli. Bisa diupdate manual kapan saja.
+                  NAB awal memakai harga beli, bukan prediksi pasar. Perbarui NAB aktual dari sumber resmi. Nilai lama perlu Anda verifikasi.
                 </p>
               </div>
 
@@ -534,19 +509,19 @@ export default function ReksadanaPage() {
 
               {/* Preview */}
               {form.unit && form.buyNAV && form.buyDate && (() => {
-                const simNAV = simulateCurrentNAV(parseFloat(form.buyNAV), form.buyDate, form.type)
+                const simNAV = parseFloat(form.buyNAV)
                 const { currentValue, costBasis, profitLoss: pl, profitLossPercent: plPct } =
                   calcReksadana(parseFloat(form.unit), simNAV, parseFloat(form.buyNAV))
                 return (
                   <div className="p-3.5 rounded-xl space-y-2"
                     style={{ background: 'rgba(99,179,237,0.07)', border: '1px solid rgba(99,179,237,0.18)' }}>
-                    <p className="text-xs font-semibold" style={{ color: 'var(--blue)' }}>Preview (NAB simulasi)</p>
+                    <p className="text-xs font-semibold" style={{ color: 'var(--blue)' }}>Preview (NAB beli)</p>
                     <div className="flex justify-between text-xs">
-                      <span style={{ color: 'var(--text-muted)' }}>NAB Simulasi</span>
+                      <span style={{ color: 'var(--text-muted)' }}>NAB Beli</span>
                       <span className="font-bold font-mono" style={{ color: 'var(--blue)' }}>{formatCurrency(simNAV)}/unit</span>
                     </div>
                     <div className="flex justify-between text-xs">
-                      <span style={{ color: 'var(--text-muted)' }}>Nilai Pasar</span>
+                      <span style={{ color: 'var(--text-muted)' }}>Nilai Tercatat</span>
                       <span className="font-bold font-mono" style={{ color: 'var(--blue)' }}>{formatCurrency(currentValue)}</span>
                     </div>
                     <div className="flex justify-between text-xs">

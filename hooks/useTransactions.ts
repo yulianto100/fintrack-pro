@@ -29,7 +29,8 @@ export function useTransactions() {
     if (filters.type)       p.set('type',        filters.type)
     if (filters.wallet)     p.set('wallet',      filters.wallet)
     filters.tags?.forEach((tag) => p.append('tag', tag))
-    p.set('limit', '500')
+    // shortcut: full history keeps totals/search correct; add server pagination before large-history rollout.
+    p.set('limit', '-1')
     return `/api/transactions?${p.toString()}`
   }, [filters])
 
@@ -60,7 +61,7 @@ export function useTransactions() {
     switch (sortBy) {
       case 'date_asc':
         list.sort((a, b) =>
-          new Date(a.createdAt || a.date || '').getTime() - new Date(b.createdAt || b.date || '').getTime()
+          new Date(a.date || a.createdAt || '').getTime() - new Date(b.date || b.createdAt || '').getTime()
         )
         break
       case 'amount_desc':
@@ -72,7 +73,7 @@ export function useTransactions() {
       case 'date_desc':
       default:
         list.sort((a, b) =>
-          new Date(b.createdAt || b.date || '').getTime() - new Date(a.createdAt || a.date || '').getTime()
+          new Date(b.date || b.createdAt || '').getTime() - new Date(a.date || a.createdAt || '').getTime()
         )
     }
 

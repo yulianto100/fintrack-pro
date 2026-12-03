@@ -8,7 +8,7 @@ import { useApiList } from '@/hooks/useApiData'
 import { useGoldPrices, useStockPrices } from '@/hooks/usePrices'
 import { formatCurrency, formatNumber, formatPercent, parseLotValue, calcProfitLoss } from '@/lib/utils'
 import { useBalanceVisibility } from '@/hooks/useBalanceVisibility'
-import { isExpenseForWalletBalance } from '@/lib/transaction-rules'
+import { calculateWalletTotals } from '@/lib/wallet-balance'
 import type { GoldHolding, StockHolding, Deposit, WalletAccount, SBNHolding, ReksadanaHolding, Goal, Transaction } from '@/types'
 import { ArrowRight, RefreshCw, Wifi, WifiOff, Landmark, Wallet, X,
          TrendingUp, TrendingDown, AlertTriangle, CheckCircle2,
@@ -463,18 +463,7 @@ function PortfolioContent() {
   const totalPnLPct = totalCost > 0 ? (totalPnL / totalCost) * 100 : 0
 
   // ── New: Wallet total ───────────────────────────────────────────────────
-  const walletBalances = useMemo(() => {
-    const bankTotal    = bankAccounts.reduce((s, a) => s + (a.balance || 0), 0)
-    const ewalletTotal = ewalletAccounts.reduce((s, a) => s + (a.balance || 0), 0)
-    const cashTotal    = transactions.reduce((sum, tx) => {
-      if (tx.wallet !== 'cash' || tx.walletAccountId) return sum
-      if (tx.type === 'income') return sum + tx.amount
-      if (isExpenseForWalletBalance(tx)) return sum - tx.amount
-      if (tx.type === 'transfer') return sum - tx.amount
-      return sum
-    }, 0)
-    return { cash: cashTotal, bank: bankTotal, ewallet: ewalletTotal }
-  }, [bankAccounts, ewalletAccounts, transactions])
+  const walletBalances = useMemo(() => calculateWalletTotals(transactions, walletAccounts), [transactions, walletAccounts])
 
   const totalWalletBalance = walletBalances.cash + walletBalances.bank + walletBalances.ewallet
 

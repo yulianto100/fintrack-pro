@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
+import { useBalanceVisibility } from '@/hooks/useBalanceVisibility'
 import Link from 'next/link'
 import { CalendarClock, ChevronRight } from 'lucide-react'
 import { useApiList } from '@/hooks/useApiData'
@@ -16,6 +17,7 @@ const TONE = {
 }
 
 export function RecurringDueGuard() {
+  const { hidden } = useBalanceVisibility()
   const { data: recurring } = useApiList<RecurringTransaction>('/api/recurring-transactions', { refreshMs: 60000 })
   const now = useMemo(() => new Date(), [])
   const due = useMemo(() => getRecurringDue(recurring, now), [recurring, now])
@@ -37,7 +39,7 @@ export function RecurringDueGuard() {
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
               <p className="truncate text-[13px] font-semibold leading-snug" style={{ color: dashboardColors.text }}>{first.description}</p>
-              <p className="shrink-0 text-[11px] font-bold" style={{ color: amountTone }}>{formatCurrency(first.amount).replace(/\s/g, '')}</p>
+              <p className="shrink-0 text-[11px] font-bold" style={{ color: amountTone }}>{hidden ? '••••••' : formatCurrency(first.amount).replace(/\s/g, '')}</p>
             </div>
             <p className="mt-0.5 line-clamp-1 text-[10px] leading-snug" style={{ color: dashboardColors.muted }}>
               {first.daysLabel} · {first.categoryName || 'Transaksi berulang'}{extra > 0 ? ` · +${extra} lagi` : ''}

@@ -33,7 +33,7 @@ const AMOUNT_PATTERNS = [
   // "1.5jt", "1,5juta", "2jt"
   { regex: /(\d+(?:[.,]\d+)?)\s*(?:jt|juta|m)\b/i, multiplier: 1_000_000 },
   // "Rp 50.000", "Rp50000", "Rp 1.500.000"
-  { regex: /(?:rp\.?\s*)(\d{1,3}(?:\.\d{3})*(?:,\d+)?)/i, multiplier: 1 },
+  { regex: /(?:rp\.?\s*)(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:,\d+)?)(?!\d)/i, multiplier: 1 },
   // Plain number with dots as thousand separator: "50.000", "1.500.000"
   { regex: /\b(\d{1,3}(?:\.\d{3})+)\b/, multiplier: 1 },
   // Plain large number: "50000", "1500000" (min 4 digits to avoid matching dates)
@@ -69,6 +69,7 @@ const WALLET_PATTERNS: { keywords: string[]; wallet: WalletType }[] = [
 // ── Date patterns ────────────────────────────────────────────────────────────
 
 const DATE_KEYWORDS: { keywords: string[]; getDate: () => string }[] = [
+  { keywords: ['kemarin lusa'], getDate: () => shiftDateKey(-2) },
   {
     keywords: ['kemarin', 'kemaren', 'yesterday'],
     getDate: () => {
@@ -76,9 +77,9 @@ const DATE_KEYWORDS: { keywords: string[]; getDate: () => string }[] = [
     },
   },
   {
-    keywords: ['lusa', 'kemarin lusa'],
+    keywords: ['lusa'],
     getDate: () => {
-      return shiftDateKey(-2)
+      return shiftDateKey(2)
     },
   },
   {

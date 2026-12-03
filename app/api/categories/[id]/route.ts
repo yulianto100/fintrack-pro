@@ -29,7 +29,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (Object.keys(updates).length === 0)
       return NextResponse.json({ success: false, error: 'Tidak ada perubahan valid' }, { status: 400 })
 
-    await db.ref(`users/${userId}/categories/${catId}`).update({ ...updates, updatedAt: new Date().toISOString() })
+    const atomic: Record<string, unknown> = Object.fromEntries(
+      Object.entries({ ...updates, updatedAt: new Date().toISOString() }).map(([key, value]) => [`users/${userId}/categories/${catId}/${key}`, value]),
+    )
 
     // If name or icon changed, cascade-update all transactions using this category
     const nameChanged = updates.name !== undefined
@@ -37,18 +39,17 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (nameChanged || iconChanged) {
       const txSnap = await db.ref(`users/${userId}/transactions`).get()
       if (txSnap.exists()) {
-        const updates: Record<string, unknown> = {}
         txSnap.forEach((child) => {
           if (child.val()?.categoryId === catId) {
-            if (nameChanged) updates[`users/${userId}/transactions/${child.key}/categoryName`] = updates.name
-            if (iconChanged) updates[`users/${userId}/transactions/${child.key}/categoryIcon`] = updates.icon
-            updates[`users/${userId}/transactions/${child.key}/updatedAt`] = new Date().toISOString()
+            if (nameChanged) atomic[`users/${userId}/transactions/${child.key}/categoryName`] = updates.name
+            if (iconChanged) atomic[`users/${userId}/transactions/${child.key}/categoryIcon`] = updates.icon
+            atomic[`users/${userId}/transactions/${child.key}/updatedAt`] = new Date().toISOString()
           }
         })
-        if (Object.keys(updates).length > 0) await db.ref().update(updates)
       }
     }
 
+    await db.ref().update(atomic)
     return NextResponse.json({ success: true })
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })

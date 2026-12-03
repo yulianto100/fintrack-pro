@@ -4,17 +4,13 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import type { RecurringTransaction, RecurringFrequency } from '@/types'
+import { todayDateKey, advanceDateKey } from '@/lib/date-key'
 
 const FREQUENCIES = new Set<RecurringFrequency>(['daily', 'weekly', 'monthly'])
 const TYPES = new Set(['income', 'expense'])
 
 function nextRunDate(frequency: RecurringFrequency, from: Date = new Date()): string {
-  const d = new Date(from)
-  if (frequency === 'daily') d.setDate(d.getDate() + 1)
-  else if (frequency === 'weekly') d.setDate(d.getDate() + 7)
-  else d.setMonth(d.getMonth() + 1)
-  // Local calendar key — toISOString() would shift the day in UTC+7 evenings.
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return advanceDateKey(todayDateKey(from.getTime()), frequency)
 }
 
 // GET — list all recurring transactions for the user

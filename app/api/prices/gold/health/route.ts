@@ -1,4 +1,7 @@
 import { NextResponse } from 'next/server'
+import { getServerSession } from 'next-auth'
+import { authOptions } from '@/lib/auth'
+import { consumeRateLimit } from '@/lib/rate-limit'
 import {
   GOLD_VENDOR_SOURCES,
   scrapeGoldVendor,
@@ -43,6 +46,10 @@ function isLiveResult(result: HealthResult): boolean {
 }
 
 export async function GET() {
+  const session = await getServerSession(authOptions)
+  if (!session?.user?.id) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+  if (!await consumeRateLimit('gold-health', session.user.id, 2, 60_000))
+    return NextResponse.json({ success: false, error: 'Tunggu sebelum memeriksa sumber lagi' }, { status: 429 })
   const results: HealthResult[] = await Promise.all(
     JOBS.map(async (job) => {
       const start = Date.now()

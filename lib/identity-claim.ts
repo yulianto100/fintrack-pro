@@ -10,10 +10,11 @@ function key(kind: Kind, value: string): string {
   return createHash('sha256').update(`${kind}\0${kind === 'emails' ? normalized.toLowerCase() : normalized}`).digest('hex')
 }
 
-export async function claimIdentity(db: Database, uid: string, email: string, username: string) {
+export async function claimIdentity(db: Database, uid: string, email: string, username?: string) {
   const owner = randomUUID()
   const now = Date.now()
-  const keys: [Kind, string][] = [['emails', key('emails', email)], ['usernames', key('usernames', username)]]
+  const keys: [Kind, string][] = [['emails', key('emails', email)]]
+  if (username) keys.push(['usernames', key('usernames', username)])
   const ref = db.ref('identityClaims')
   const result = await ref.transaction((current) => {
     const state = current && typeof current === 'object' ? { ...current } : {}

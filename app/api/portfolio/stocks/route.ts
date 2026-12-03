@@ -8,6 +8,7 @@ import { mergeStock, calcStockSellProfit } from '@/lib/investment-calculator'
 import { creditInvestmentSale } from '@/lib/notifications'
 import type { StockHolding, WalletType } from '@/types'
 import { todayDateKey } from '@/lib/date-key'
+import { purchaseInvestment } from '@/lib/investment-purchase'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -74,6 +75,10 @@ export async function POST(request: Request) {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     }
+    if (body.funding) {
+      const result = await purchaseInvestment(db, userId, 'stocks', holding, parsedLots * 100 * parsedAvgPrice, body.funding, requestId)
+      return NextResponse.json(result.body, { status: result.status })
+    }
     await newRef.set(holding)
     return NextResponse.json({ success: true, data: holding, merged: false }, { status: 201 })
   } catch (err) {
@@ -116,6 +121,9 @@ export async function PATCH(request: Request) {
       const saleKey = requestId
         ? `stock_sale_${id}_${createHash('sha256').update(`${userId}\0${requestId}`).digest('hex').slice(0, 24)}`
         : `stock_sale_${id}_${Date.now()}`
+      const receiptPath = `users/${userId}/financialRequests/investment-sales/${saleKey}`
+      const receipt = await db.ref(receiptPath).get()
+      if (receipt.exists()) return NextResponse.json({ ...receipt.val(), replayed: true })
       const priorSale = await db.ref(`users/${userId}/transactions/${saleKey}`).get()
       if (priorSale.exists()) {
         return NextResponse.json({
@@ -155,20 +163,21 @@ export async function PATCH(request: Request) {
         updates[`users/${userId}/portfolio/stocks/${id}/updatedAt`] = new Date().toISOString()
       }
 
-      await db.ref().update(updates)
+      const result = {
+        success: true, deleted: remainingLots === 0, realizedProfit, sharesSold,
+        ...(remainingLots > 0 && { remainingLots }),
+        proceeds, transactionId: saleKey,
+      }
+      updates[receiptPath] = result
       await creditInvestmentSale(db, userId, saleKey, {
         amount: proceeds,
         description: `Hasil jual saham ${holding.symbol} (${lotsToSell} lot @ Rp ${parsedSellPrice.toLocaleString('id-ID')})`,
         wallet,
         walletAccountId: typeof targetWalletAccountId === 'string' && targetWalletAccountId ? targetWalletAccountId : undefined,
         tag: 'stock_sale',
-      })
+      }, updates)
 
-      return NextResponse.json({
-        success: true, deleted: remainingLots === 0, realizedProfit, sharesSold,
-        ...(remainingLots > 0 && { remainingLots }),
-        proceeds, transactionId: saleKey,
-      })
+      return NextResponse.json(result)
       } finally {
         await releaseLock().catch(() => {})
       }

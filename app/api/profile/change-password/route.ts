@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import bcrypt from 'bcryptjs'
+import { consumeRateLimit } from '@/lib/rate-limit'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -25,11 +26,16 @@ export async function POST(request: Request) {
   try {
     const { currentPassword, newPassword } = await request.json()
 
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' ||
+        Buffer.byteLength(newPassword, 'utf8') > 72)
+      return NextResponse.json({ success: false, error: 'Password harus teks maksimal 72 byte' }, { status: 400 })
     if (!currentPassword || !newPassword)
       return NextResponse.json({ success: false, error: 'Semua field wajib diisi' }, { status: 400 })
     if (newPassword.length < 8)
       return NextResponse.json({ success: false, error: 'Password baru minimal 8 karakter' }, { status: 400 })
 
+    if (!await consumeRateLimit('password-change', userId, 10))
+      return NextResponse.json({ success: false, error: 'Terlalu banyak percobaan, coba lagi dalam 15 menit' }, { status: 429 })
     const db       = getAdminDatabase()
     const authSnap = await db.ref(`users/${userId}/auth`).get()
 
@@ -46,7 +52,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'Password saat ini salah' }, { status: 400 })
 
     const newHash = await bcrypt.hash(newPassword, 12)
-    await db.ref(`users/${userId}/auth`).update({ passwordHash: newHash, updatedAt: new Date().toISOString() })
+    await db.ref(`users/${userId}/auth`).update({
+      passwordHash: newHash, sessionVersion: Date.now(), updatedAt: new Date().toISOString(),
+    })
 
     return NextResponse.json({ success: true })
   } catch (err) {

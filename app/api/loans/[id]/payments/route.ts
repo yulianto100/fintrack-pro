@@ -71,6 +71,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (!releaseLock) return NextResponse.json({ success: false, error: 'Transaksi sedang diproses' }, { status: 409 })
 
     try {
+    const payHash = requestId
+      ? createHash('sha256').update(`${userId}\0${(await params).id}\0${requestId}`).digest('hex').slice(0, 40)
+      : null
+    if (payHash) {
+      const prior = await db.ref(`users/${userId}/loanPayments/${(await params).id}/${payHash}`).get()
+      if (prior.exists()) return NextResponse.json({ success: true, data: prior.val() })
+    }
     const loanSnap = await db.ref(`users/${userId}/loans/${(await params).id}`).get()
     if (!loanSnap.exists()) return NextResponse.json({ success: false, error: 'Piutang tidak ditemukan' }, { status: 404 })
 
@@ -94,15 +101,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
     const now = new Date().toISOString()
 
-    // Deterministic keys when the client supplies a requestId (replay-safe).
-    const payHash = requestId
-      ? createHash('sha256').update(`${userId}\0${(await params).id}\0${requestId}`).digest('hex').slice(0, 40)
-      : null
-    if (payHash) {
-      const priorSnap = await db.ref(`users/${userId}/loanPayments/${(await params).id}/${payHash}`).get()
-      if (priorSnap.exists())
-        return NextResponse.json({ success: true, data: priorSnap.val() })
-    }
     const paymentRef = payHash
       ? { key: payHash }
       : db.ref(`users/${userId}/loanPayments/${(await params).id}`).push()

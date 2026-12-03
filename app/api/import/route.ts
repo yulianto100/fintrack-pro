@@ -12,9 +12,21 @@ import { isValidDateKey } from '@/lib/utils'
 // instead of duplicating every transaction.
 function importFingerprint(row: ImportRow, amount: number, wallet: string): string {
   return createHash('sha256')
-    .update(`${row.date}|${row.description}|${amount}|${wallet}`)
+    .update(`${row.date}|${row.description}|${amount}|${wallet}|${row.type || ''}`)
     .digest('hex')
     .slice(0, 24)
+}
+
+// Reproduce the old parser only to detect historical conflicts, never to write new amounts.
+function legacyParsedAmount(raw: string): number {
+  let clean = raw.trim().replace(/['"RpIDR\s]/gi, '')
+  const dot = clean.lastIndexOf('.')
+  const comma = clean.lastIndexOf(',')
+  if (dot > comma) clean = clean.replace(/,/g, '').replace('.', '___').replace(/\./g, '').replace('___', '.')
+  else if (comma > dot) clean = clean.replace(/\./g, '').replace(',', '.')
+  else clean = clean.replace(/[.,]/g, '')
+  const value = parseFloat(clean)
+  return Number.isFinite(value) ? Math.abs(value) : 0
 }
 
 async function getUserId(): Promise<string | null> {
@@ -30,6 +42,7 @@ export interface ImportRow {
   date:        string
   description: string
   amount:      number
+  rawAmount?:  string
   type?:       'income' | 'expense' | 'transfer'
   category?:   string
   wallet?:     string
@@ -73,6 +86,7 @@ export async function POST(request: Request) {
     // not duplicate rows.
     const fpSnap = await db.ref(`users/${userId}/importFingerprints`).get()
     const seenFingerprints = new Set<string>(fpSnap.exists() ? Object.keys(fpSnap.val()) : [])
+    const occurrences = new Map<string, number>()
     const fingerprintUpdates: Record<string, string> = {}
 
     for (const row of rows) {
@@ -81,7 +95,30 @@ export async function POST(request: Request) {
 
       const amount = Math.abs(row.amount)
       const wallet = (row.wallet as 'cash' | 'bank' | 'ewallet') || 'bank'
-      const fingerprint = importFingerprint(row, amount, wallet)
+      if (typeof row.rawAmount === 'string') {
+        const oldAmount = legacyParsedAmount(row.rawAmount)
+        if (oldAmount > 0 && oldAmount !== amount) {
+          const oldFingerprint = createHash('sha256').update(`${row.date}|${row.description}|${oldAmount}|${wallet}`).digest('hex').slice(0, 24)
+          if (seenFingerprints.has(oldFingerprint)) {
+            const oldTx = await db.ref(`users/${userId}/transactions/${String(fpSnap.val()[oldFingerprint])}`).get()
+            if (oldTx.exists() && (!row.type || oldTx.val().type === row.type)) {
+              return NextResponse.json({ success: false, code: 'LEGACY_AMOUNT_CONFLICT',
+                error: 'Nominal CSV ini berbeda dari hasil import lama. Tidak ada transaksi ditambahkan; rekonsiliasi catatan lama terlebih dahulu.' }, { status: 409 })
+            }
+          }
+        }
+      }
+      const baseFingerprint = importFingerprint(row, amount, wallet)
+      const occurrence = (occurrences.get(baseFingerprint) || 0) + 1
+      occurrences.set(baseFingerprint, occurrence)
+      // Equal rows can be real separate purchases; dedupe only the same occurrence on reimport.
+      const fingerprint = `${baseFingerprint}_${occurrence}`
+      const legacyFingerprint = createHash('sha256').update(`${row.date}|${row.description}|${amount}|${wallet}`).digest('hex').slice(0, 24)
+      if (occurrence === 1 && seenFingerprints.has(legacyFingerprint)) {
+        const oldId = String(fpSnap.val()[legacyFingerprint])
+        const oldTx = await db.ref(`users/${userId}/transactions/${oldId}`).get()
+        if (oldTx.exists() && (!row.type || oldTx.val().type === row.type)) { skipped++; continue }
+      }
       if (seenFingerprints.has(fingerprint)) { skipped++; continue }
       seenFingerprints.add(fingerprint)
 

@@ -17,7 +17,9 @@ async function getUserId(): Promise<string | null> {
 // Neutralize spreadsheet formula injection: user-controlled text that starts
 // with = + - @ would otherwise execute when the sheet is converted/re-opened.
 function escapeCell(value: unknown): unknown {
-  if (typeof value !== 'string') return value
+  if (typeof value === 'number') return Number.isFinite(value) ? value : ''
+  if (typeof value === 'boolean') return value
+  if (typeof value !== 'string') return ''
   return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
 }
 function escapeRow<T extends Record<string, unknown>>(row: T): T {
@@ -70,7 +72,7 @@ export async function GET(request: Request) {
       Sumber: g.source, Gram: g.grams, 'Harga Beli/gram': g.buyPrice || '-', 'Tanggal Beli': g.buyDate || '-', Catatan: g.notes || '-',
     }))), 'Emas')
 
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((stocks as Record<string,unknown>[]).map((s) => ({
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((stocks as Record<string,unknown>[]).map((s) => escapeRow({
       'Kode Saham': s.symbol, 'Jumlah Lot': s.lots, 'Harga Beli Avg': s.avgPrice,
       'Modal (Rp)': (s.lots as number) * 100 * (s.avgPrice as number), 'Tanggal Beli': s.buyDate || '-',
     }))), 'Saham')

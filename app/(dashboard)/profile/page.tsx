@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react'
 import { motion } from 'framer-motion'
-import { useSession } from 'next-auth/react'
+import { useSession, signOut } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import Image from 'next/image'
 import { User, Mail, Lock, Eye, EyeOff, ArrowLeft, Check, KeyRound, Camera } from 'lucide-react'
@@ -242,8 +242,9 @@ export default function EditProfilePage() {
       })
       const json = await res.json()
       if (!json.success) throw new Error(json.error)
-      toast.success('Password berhasil diubah')
+      toast.success('Password berhasil diubah. Silakan login ulang.')
       setCurrentPass(''); setNewPass(''); setConfirmPass('')
+      await signOut({ callbackUrl: '/login' })
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Gagal mengubah password')
     } finally { setSavingPass(false) }
@@ -266,9 +267,7 @@ export default function EditProfilePage() {
       if (!json.success) throw new Error(json.error)
       toast.success('Password berhasil diset. Sekarang kamu bisa login dengan email & password.')
       setNewPass(''); setConfirmPass('')
-      // Refresh profile data
-      const updated = await fetch('/api/profile/me').then((r) => r.json())
-      if (updated.success) setProfile(updated.data)
+      await signOut({ callbackUrl: '/login' })
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Gagal set password')
     } finally { setSavingPass(false) }

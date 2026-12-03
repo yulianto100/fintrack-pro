@@ -197,7 +197,7 @@ export default function SettingsPage() {
     const a    = document.createElement('a')
     a.href = url; a.download = `finuvo-backup-${new Date().toISOString().split('T')[0]}.json`; a.click()
     URL.revokeObjectURL(url)
-    toast.success('Backup JSON berhasil!')
+    toast.success('Export JSON berhasil. Ini bukan backup lengkap.')
   }
   const handleDownloadPdf = (month: string) => {
     const a = document.createElement('a')
@@ -223,7 +223,11 @@ export default function SettingsPage() {
     if (!file) return
     try {
       const data = JSON.parse(await file.text())
-      if (!data.transactions) { toast.error('Format file tidak valid'); return }
+      if (!Array.isArray(data.transactions)) { toast.error('Format file tidak valid'); return }
+      if (data.transactions.length > 100 || data.transactions.some((tx: Record<string, unknown>) =>
+        tx.walletAccountId || tx.toWalletAccountId || tx.creditCardId || tx.loanId || tx.isExternalTransfer || tx.type === 'credit_expense')) {
+        toast.error('Import JSON berelasi belum didukung. Jangan gunakan export ini untuk restore akun lengkap.'); return
+      }
       const res  = await fetch('/api/transactions', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ transactions: data.transactions }),
@@ -679,7 +683,7 @@ export default function SettingsPage() {
               <div className="px-5 pb-5 space-y-2">
                 {[
                   { label: 'Export ke Excel (.xlsx)', onClick: handleExport,     color: 'var(--accent)',         bg: 'var(--accent-dim)' },
-                  { label: 'Backup JSON',             onClick: handleExportJSON, color: 'var(--text-secondary)', bg: 'var(--surface-3)' },
+                  { label: 'Export JSON (bukan backup penuh)',             onClick: handleExportJSON, color: 'var(--text-secondary)', bg: 'var(--surface-3)' },
                   { label: 'Laporan PDF (per bulan)', onClick: () => setShowPdfMonths(true), color: 'var(--accent)', bg: 'var(--accent-dim)' },
                 ].map((b) => (
                   <button key={b.label} onClick={b.onClick}
@@ -690,7 +694,7 @@ export default function SettingsPage() {
                 ))}
                 <label className="w-full py-3 rounded-xl text-sm font-medium flex items-center justify-center gap-2 cursor-pointer"
                   style={{ background: 'var(--surface-3)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}>
-                  <Upload size={15}/> Import dari JSON
+                  <Upload size={15}/> Import transaksi sederhana (maks. 100)
                   <input type="file" accept=".json" className="hidden" onChange={handleImport}/>
                 </label>
                 <Link href="/import">

@@ -118,6 +118,8 @@ export interface Deposit {
   netFinalValue?: number
   status: 'active' | 'matured' | 'withdrawn'
   notes?: string
+  payoutTransactionId?: string
+  maturedAt?: string
   notificationSent?: { h3?: boolean; h2?: boolean; h1?: boolean; h0?: boolean }
   // Target wallet for maturity payout
   targetWallet?: string
@@ -150,6 +152,8 @@ export interface SBNHolding {
   totalFinal: number
   status: 'active' | 'matured'
   notes?: string
+  payoutTransactionId?: string
+  maturedAt?: string
   createdAt: string
   updatedAt: string
 }

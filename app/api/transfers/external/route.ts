@@ -43,6 +43,8 @@ export async function POST(request: Request) {
       description,
     } = body
 
+    if (description !== undefined && (typeof description !== 'string' || description.length > 2000))
+      return NextResponse.json({ success: false, error: 'Deskripsi harus teks maksimal 2000 karakter' }, { status: 400 })
     if (!amount || Number(amount) <= 0)
       return NextResponse.json({ success: false, error: 'Jumlah tidak valid' }, { status: 400 })
     if (!fromWallet)

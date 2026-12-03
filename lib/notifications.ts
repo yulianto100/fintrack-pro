@@ -45,11 +45,6 @@ export async function payoutMaturedDeposit(
   depositId: string,
   deposit: Deposit,
 ): Promise<void> {
-  const payout = Number(
-    deposit.netFinalValue ?? deposit.finalValue ?? (Number(deposit.nominal || 0) + Number(deposit.totalInterest || 0)),
-  )
-  if (!Number.isFinite(payout) || payout <= 0) return
-
   // Serialize with every other money mutation on this account: the
   // check-then-act below is not atomic, so a cron run and a PATCH matured
   // could both read the tx list before the other's write landed and each
@@ -58,13 +53,27 @@ export async function payoutMaturedDeposit(
   const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
   if (!releaseLock) return
   try {
+  // Read under the ledger lock: callers may hold a stale pre-payout snapshot.
+  const depositRef = db.ref(`users/${userId}/portfolio/deposits/${depositId}`)
+  const depositSnap = await depositRef.get()
+  if (!depositSnap.exists()) return
+  deposit = depositSnap.val() as Deposit
+  if (deposit.payoutTransactionId || deposit.maturedAt) return
+
+  const payout = Number(
+    deposit.netFinalValue ?? deposit.finalValue ?? (Number(deposit.nominal || 0) + Number(deposit.totalInterest || 0)),
+  )
+  if (!Number.isFinite(payout) || payout <= 0) return
+
   const txKey = `deposit_payout_${depositId}`
   const txRef = db.ref(`users/${userId}/transactions/${txKey}`)
   const existing = await txRef.get()
   if (existing.exists()) {
-    if (deposit.status !== 'matured') {
-      await db.ref(`users/${userId}/portfolio/deposits/${depositId}/status`).set('matured')
-    }
+    await depositRef.update({
+      status: 'matured',
+      payoutTransactionId: txKey,
+      maturedAt: existing.val().createdAt || new Date().toISOString(),
+    })
     return
   }
 
@@ -73,16 +82,20 @@ export async function payoutMaturedDeposit(
 
   // Legacy: the browser used to create the payout income transaction itself
   // (random key, same description + amount). Treat that as already paid.
-  const legacyPaid = allTxs.some(
+  const legacyPaid = allTxs.find(
     (t) =>
       t.type === 'income' &&
+      !t.id?.startsWith('deposit_payout_') &&
+      !t.tags?.includes('deposit_payout') &&
       t.description === `Deposito jatuh tempo: ${deposit.bankName}` &&
       Math.abs(Number(t.amount || 0) - payout) < 1,
   )
   if (legacyPaid) {
-    if (deposit.status !== 'matured') {
-      await db.ref(`users/${userId}/portfolio/deposits/${depositId}/status`).set('matured')
-    }
+    await depositRef.update({
+      status: 'matured',
+      payoutTransactionId: legacyPaid.id,
+      maturedAt: legacyPaid.createdAt || new Date().toISOString(),
+    })
     return
   }
 
@@ -163,36 +176,47 @@ export async function payoutMaturedSBN(
   sbnId: string,
   holding: SBNHolding,
 ): Promise<void> {
-  const payout = Number(holding.totalFinal ?? (Number(holding.nominal || 0) + Number(holding.netReturn || 0)))
-  if (!Number.isFinite(payout) || payout <= 0) return
-
   // Same check-then-act guard as the deposit payout: one atomic section per
   // account so the daily cron and the PATCH route can never both credit.
   const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
   if (!releaseLock) return
   try {
+  const holdingRef = db.ref(`users/${userId}/portfolio/sbn/${sbnId}`)
+  const holdingSnap = await holdingRef.get()
+  if (!holdingSnap.exists()) return
+  holding = holdingSnap.val() as SBNHolding
+  if (holding.payoutTransactionId || holding.maturedAt) return
+  const payout = Number(holding.totalFinal ?? (Number(holding.nominal || 0) + Number(holding.netReturn || 0)))
+  if (!Number.isFinite(payout) || payout <= 0) return
+
   const txKey = `sbn_payout_${sbnId}`
   const txRef = db.ref(`users/${userId}/transactions/${txKey}`)
   const existing = await txRef.get()
   if (existing.exists()) {
-    if (holding.status !== 'matured') {
-      await db.ref(`users/${userId}/portfolio/sbn/${sbnId}/status`).set('matured')
-    }
+    await holdingRef.update({
+      status: 'matured',
+      payoutTransactionId: txKey,
+      maturedAt: existing.val().createdAt || new Date().toISOString(),
+    })
     return
   }
 
   const txSnap = await db.ref(`users/${userId}/transactions`).get()
   const allTxs: Transaction[] = txSnap.exists() ? Object.values(txSnap.val()) : []
-  const legacyPaid = allTxs.some(
+  const legacyPaid = allTxs.find(
     (t) =>
       t.type === 'income' &&
+      !t.id?.startsWith('sbn_payout_') &&
+      !t.tags?.includes('sbn_payout') &&
       t.description === `SBN jatuh tempo: ${holding.seri}` &&
       Math.abs(Number(t.amount || 0) - payout) < 1,
   )
   if (legacyPaid) {
-    if (holding.status !== 'matured') {
-      await db.ref(`users/${userId}/portfolio/sbn/${sbnId}/status`).set('matured')
-    }
+    await holdingRef.update({
+      status: 'matured',
+      payoutTransactionId: legacyPaid.id,
+      maturedAt: legacyPaid.createdAt || new Date().toISOString(),
+    })
     return
   }
 
@@ -258,9 +282,16 @@ export async function creditInvestmentSale(
     walletAccountId?: string
     tag: string
   },
+  relatedUpdates: Record<string, unknown> = {},
 ): Promise<void> {
   const amount = Number(params.amount)
-  if (!Number.isFinite(amount) || amount <= 0) return
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error('Nominal pencairan tidak valid')
+  if (!['cash', 'bank', 'ewallet'].includes(params.wallet)) throw new Error('Wallet tujuan tidak valid')
+  if (params.walletAccountId) {
+    if (/[.#$\[\]/]/.test(params.walletAccountId)) throw new Error('Akun tujuan tidak valid')
+    const destination = await db.ref(`users/${userId}/walletAccounts/${params.walletAccountId}`).get()
+    if (!destination.exists() || destination.val().type !== params.wallet) throw new Error('Akun tujuan tidak sesuai wallet')
+  }
 
   const txRef = db.ref(`users/${userId}/transactions/${txKey}`)
   const existing = await txRef.get()
@@ -301,6 +332,7 @@ export async function creditInvestmentSale(
   }
 
   const updates: Record<string, unknown> = {
+    ...relatedUpdates,
     [`users/${userId}/transactions/${txKey}`]: tx,
   }
 

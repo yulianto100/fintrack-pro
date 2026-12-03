@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import bcrypt from 'bcryptjs'
+import { consumeRateLimit, requestIp } from '@/lib/rate-limit'
 import { randomUUID } from 'node:crypto'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { ensureUserSetup } from '@/lib/auth'
@@ -26,6 +27,8 @@ export async function POST(request: Request) {
     if (!/^[a-zA-Z0-9_]{3,20}$/.test(username.trim()))
       return NextResponse.json({ success: false, error: 'Username hanya huruf, angka, _ (3-20 karakter)' }, { status: 400 })
 
+    if (!await consumeRateLimit('register', requestIp(request.headers), 10))
+      return NextResponse.json({ success: false, error: 'Terlalu banyak percobaan, coba lagi dalam 15 menit' }, { status: 429 })
     const db    = getAdminDatabase()
     const norm  = email.toLowerCase().trim()
     const uname = username.trim()

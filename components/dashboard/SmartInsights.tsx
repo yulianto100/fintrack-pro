@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
+import { useBalanceVisibility } from '@/hooks/useBalanceVisibility'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   AlertTriangle,
@@ -146,6 +147,7 @@ export function SmartInsights({
     [transactions, goldHoldings, stocks, deposits, totalWealth, goldValue, stockValue, walletTotal, budgets],
   )
 
+  const { hidden } = useBalanceVisibility()
   const [dismissed, setDismissed] = useState<Set<string>>(new Set())
   const [showAll, setShowAll] = useState(false)
 
@@ -177,7 +179,7 @@ export function SmartInsights({
     saveDismissed(next)
   }, [dismissed, allInsights])
 
-  if (allInsights.length === 0) return null
+  if (hidden || allInsights.length === 0) return null
 
   return (
     <section className="space-y-2">

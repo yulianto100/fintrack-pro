@@ -1,4 +1,7 @@
 import { NextResponse } from 'next/server'
+import { getServerSession } from 'next-auth'
+import { authOptions } from '@/lib/auth'
+import { consumeRateLimit } from '@/lib/rate-limit'
 import { getServerCache, setServerCache } from '@/lib/cache'
 import type { StockPrice } from '@/types'
 import { getZpiClient, normalizeIdxSymbol, stripIdxSuffix, type ZpiYahooQuoteResponse } from '@/lib/zpi'
@@ -75,12 +78,17 @@ async function fetchStockPriceFallback(symbol: string): Promise<StockPrice | nul
 }
 
 export async function POST(request: Request) {
+  const session = await getServerSession(authOptions)
+  if (!session?.user?.id) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
   try {
     const { symbols } = await request.json()
-    if (!Array.isArray(symbols) || symbols.length === 0) {
+    if (!Array.isArray(symbols) || symbols.length === 0 || symbols.length > 50 ||
+        symbols.some((s: unknown) => typeof s !== 'string' || !/^[A-Za-z0-9^][A-Za-z0-9.^-]{0,19}$/.test(s))) {
       return NextResponse.json({ success: false, error: 'symbols array required' }, { status: 400 })
     }
 
+    if (!await consumeRateLimit('stock-quotes', session.user.id, 30, 60_000))
+      return NextResponse.json({ success: false, error: 'Terlalu banyak permintaan harga' }, { status: 429 })
     const uniqueSymbols = [...new Set(symbols.map((s: string) => s.toUpperCase()))]
     const prices: Record<string, StockPrice | null> = {}
     const misses: string[] = []
@@ -103,15 +111,14 @@ export async function POST(request: Request) {
       }
     }
 
-    await Promise.all(
-      misses
-        .filter((symbol) => !(symbol in prices))
-        .map(async (symbol) => {
-          const data = await fetchStockPriceFallback(symbol)
-          if (data) setServerCache(`stock_${symbol}`, data, CACHE_TTL)
-          prices[symbol] = data
-        })
-    )
+    const pending = misses.filter((symbol) => !(symbol in prices))
+    for (let i = 0; i < pending.length; i += 5) {
+      await Promise.all(pending.slice(i, i + 5).map(async (symbol) => {
+        const data = await fetchStockPriceFallback(symbol)
+        if (data) setServerCache(`stock_${symbol}`, data, CACHE_TTL)
+        prices[symbol] = data
+      }))
+    }
 
     return NextResponse.json({ success: true, data: prices, provider: zpiPrices ? 'zpi' : 'fallback' })
   } catch {

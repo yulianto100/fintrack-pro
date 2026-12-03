@@ -89,6 +89,13 @@ export async function POST(request: Request) {
     if (!releaseLock) return NextResponse.json({ success: false, error: 'Transaksi sedang diproses' }, { status: 409 })
 
     try {
+    const loanHash = requestId
+      ? createHash('sha256').update(`${userId}\0loan\0${requestId}`).digest('hex').slice(0, 40)
+      : null
+    if (loanHash) {
+      const prior = await db.ref(`users/${userId}/loans/${loanHash}`).get()
+      if (prior.exists()) return NextResponse.json({ success: true, data: prior.val() }, { status: 201 })
+    }
     // Resolve the funding account FIRST — its type is the source of truth for
     // `wallet`. The UI sends only walletAccountId (no wallet field), so the
     // old 'cash' default made every bank/e-wallet loan abort with
@@ -114,15 +121,6 @@ export async function POST(request: Request) {
     }
 
     const now = new Date().toISOString()
-    // Deterministic keys when the client supplies a requestId (replay-safe).
-    const loanHash = requestId
-      ? createHash('sha256').update(`${userId}\0loan\0${requestId}`).digest('hex').slice(0, 40)
-      : null
-    if (loanHash) {
-      const priorSnap = await db.ref(`users/${userId}/loans/${loanHash}`).get()
-      if (priorSnap.exists())
-        return NextResponse.json({ success: true, data: priorSnap.val() }, { status: 201 })
-    }
     const loanRef = loanHash
       ? { key: loanHash }
       : db.ref(`users/${userId}/loans`).push()

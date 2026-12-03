@@ -104,7 +104,7 @@ export async function GET(request: Request) {
     }
 
     list.sort((a, b) => new Date(b.date || b.createdAt || '').getTime() - new Date(a.date || a.createdAt || '').getTime())
-    return NextResponse.json({ success: true, data: list.slice(0, limit) })
+    return NextResponse.json({ success: true, data: rawLimit === -1 ? list : list.slice(0, limit), total: list.length, truncated: rawLimit !== -1 && list.length > limit })
   } catch (err) {
     console.error('[GET /api/transactions]', String(err))
     return NextResponse.json({ success: false, error: `Server error: ${String(err)}` }, { status: 500 })
@@ -165,6 +165,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'Transaksi sedang diproses' }, { status: 409 })
 
     try {
+    const txHash = requestId
+      ? `tx_${createHash('sha256').update(`${userId}\0${requestId}`).digest('hex').slice(0, 40)}`
+      : null
+    if (txHash) {
+      const receipt = await db.ref(`users/${userId}/transactions/${txHash}`).get()
+      if (receipt.exists()) return NextResponse.json({ success: true, data: receipt.val() }, { status: 201 })
+    }
     const openingBalance = walletAccountId
       ? await ensureOpeningBalance(db, userId, wallet, walletAccountId)
       : 0
@@ -225,15 +232,6 @@ export async function POST(request: Request) {
     }
 
     const txRef  = db.ref(`users/${userId}/transactions`)
-    // Deterministic key when the client supplies a requestId (replay-safe).
-    const txHash = requestId
-      ? `tx_${createHash('sha256').update(`${userId}\0${requestId}`).digest('hex').slice(0, 40)}`
-      : null
-    if (txHash) {
-      const priorSnap = await db.ref(`users/${userId}/transactions/${txHash}`).get()
-      if (priorSnap.exists())
-        return NextResponse.json({ success: true, data: priorSnap.val() }, { status: 201 })
-    }
     const newRef = txHash ? { key: txHash } : txRef.push()
 
     let categoryName = '', categoryIcon = ''
@@ -325,6 +323,11 @@ export async function PUT(request: Request) {
 
     const errors: string[] = []
     transactions.forEach((t: Partial<Transaction>, idx: number) => {
+      if (t.walletAccountId || t.toWalletAccountId || t.creditCardId || t.loanId || t.isExternalTransfer ||
+          t.type === 'credit_expense' || t.type?.startsWith('loan_')) {
+        errors.push(`row ${idx}: restore transaksi berelasi belum didukung`)
+        return
+      }
       if (t.userId && t.userId !== userId) {
         errors.push(`row ${idx}: userId tidak valid`)
         return

@@ -9,9 +9,10 @@ import { useGoldPrices, useStockPrices } from '@/hooks/usePrices'
 import { useBalanceVisibility } from '@/hooks/useBalanceVisibility'
 import { useCountUp } from '@/hooks/useCountUp'
 import { getCurrentMonth } from '@/lib/utils'
-import { isExpenseForSummary, isExpenseForWalletBalance, isIncomeForWalletBalance } from '@/lib/transaction-rules'
+import { isExpenseForSummary } from '@/lib/transaction-rules'
+import { calculateWalletTotals } from '@/lib/wallet-balance'
 import type {
-  Transaction, GoldHolding, StockHolding,
+  Transaction, GoldHolding, StockHolding, Loan,
   Deposit, BudgetStatus, SBNHolding, ReksadanaHolding, CreditCard,
 } from '@/types'
 import { QuickAddFAB } from '@/components/transactions/QuickAddFAB'
@@ -41,6 +42,7 @@ export default function DashboardPage() {
   // for accounts with more transactions.
   const { data: allTx, refetch: refetchAllTx } = useApiList<Transaction>('/api/transactions?limit=-1', { refreshMs: 60000 })
   const { data: creditCards } = useApiList<CreditCard>('/api/credit-cards', { refreshMs: 60000 })
+  const { data: loans } = useApiList<Loan>('/api/loans', { refreshMs: 60000 })
   const { data: walletAccounts, refetch: refetchWalletAccounts } = useApiList<{ id: string; name: string; type: 'bank' | 'ewallet'; balance: number }>('/api/wallet-accounts', { refreshMs: 30000 })
   const { data: goldHoldings, refetch: refetchGoldHoldings } = useApiList<GoldHolding>('/api/portfolio/gold', { refreshMs: 60000 })
   const { data: stocks, refetch: refetchStocks } = useApiList<StockHolding>('/api/portfolio/stocks', { refreshMs: 60000 })
@@ -93,32 +95,7 @@ export default function DashboardPage() {
     return { income, expense, balance: income - expense }
   }, [allTx])
 
-  const walletBalances = useMemo(() => {
-    const balances = { cash: 0, bank: 0, ewallet: 0 }
-
-    // Source of truth: recomputed wallet account balances (same as Akun page)
-    const accounts = walletAccounts ?? []
-    for (const acc of accounts) {
-      if (acc.type === 'bank')    balances.bank    += acc.balance ?? 0
-      else if (acc.type === 'ewallet') balances.ewallet += acc.balance ?? 0
-    }
-
-    // Cash: from transactions (no sub-account concept). Transfer in/out must be handled independently.
-    allTx.forEach((t) => {
-      if (isIncomeForWalletBalance(t) && t.wallet === 'cash') {
-        balances.cash += t.amount
-      }
-      if (isExpenseForWalletBalance(t) && t.wallet === 'cash') {
-        balances.cash -= t.amount
-      }
-      if (t.type === 'transfer') {
-        if (t.wallet === 'cash') balances.cash -= t.amount
-        if (t.toWallet === 'cash') balances.cash += t.amount
-      }
-    })
-
-    return balances
-  }, [allTx, walletAccounts])
+  const walletBalances = useMemo(() => calculateWalletTotals(allTx, walletAccounts), [allTx, walletAccounts])
 
   const goldValue = useMemo(
     () => goldHoldings.reduce((sum, h) => sum + h.grams * (goldPrices?.[h.source]?.sellPrice || 0), 0),
@@ -127,7 +104,7 @@ export default function DashboardPage() {
 
   const depositValue = useMemo(
     () => deposits.filter((d) => d.status === 'active')
-      .reduce((sum, d) => sum + (d.netFinalValue ?? d.finalValue ?? d.nominal ?? 0), 0),
+      .reduce((sum, d) => sum + (d.nominal || 0), 0),
     [deposits],
   )
 
@@ -150,7 +127,8 @@ export default function DashboardPage() {
     () => (creditCards || []).reduce((sum, c) => sum + (Number(c.used) || 0), 0),
     [creditCards],
   )
-  const totalWealth = walletTotal + goldValue + depositValue + stockValue + sbnValue + reksadanaValue - cardDebt
+  const receivableValue = useMemo(() => loans.filter((loan) => loan.status !== 'written_off').reduce((sum, loan) => sum + Math.max(0, Number(loan.remainingAmount) || 0), 0), [loans])
+  const totalWealth = walletTotal + goldValue + depositValue + stockValue + sbnValue + reksadanaValue + receivableValue - cardDebt
 
   const animatedWealth = useCountUp(totalWealth, 800, !hidden && mounted)
 

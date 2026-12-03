@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
+import { useBalanceVisibility } from '@/hooks/useBalanceVisibility'
 import Link from 'next/link'
 import { ArrowDown, ArrowUp, ChevronRight, Minus } from 'lucide-react'
 import type { Transaction } from '@/types'
@@ -14,6 +15,7 @@ interface Props {
 }
 
 export function TopSpendingCategories({ transactions }: Props) {
+  const { hidden } = useBalanceVisibility()
   const categories = useMemo(() => getTopCategories(transactions, 3), [transactions])
 
   if (categories.length === 0) return null
@@ -36,7 +38,7 @@ export function TopSpendingCategories({ transactions }: Props) {
                 <div className="flex items-center justify-between gap-2">
                   <p className="truncate text-[13px] font-semibold" style={{ color: dashboardColors.text }}>{cat.categoryName}</p>
                   <p className="shrink-0 text-[11px] font-bold" style={{ color: dashboardColors.expense }}>
-                    {formatCurrency(cat.amount).replace(/\s/g, '')}
+                    {hidden ? '••••••' : formatCurrency(cat.amount).replace(/\s/g, '')}
                   </p>
                 </div>
                 <div className="mt-0.5 flex items-center justify-between gap-2 text-[10px]" style={{ color: dashboardColors.muted }}>

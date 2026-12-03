@@ -135,6 +135,7 @@ export function getMonthOptions(count = 12): Array<{ value: string; label: strin
   const options = []
   for (let i = 0; i < count; i++) {
     const date = new Date()
+    date.setDate(1)
     date.setMonth(date.getMonth() - i)
     const value = format(date, 'yyyy-MM')
     const label = format(date, 'MMMM yyyy', { locale: id })

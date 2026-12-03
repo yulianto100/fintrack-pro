@@ -25,6 +25,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'Username wajib diisi' }, { status: 400 })
     if (!/^[a-zA-Z0-9_]{3,20}$/.test(username.trim()))
       return NextResponse.json({ success: false, error: 'Username tidak valid' }, { status: 400 })
+    if (typeof password !== 'string' || Buffer.byteLength(password, 'utf8') > 72)
+      return NextResponse.json({ success: false, error: 'Password harus teks maksimal 72 byte' }, { status: 400 })
     if (!password || password.length < 8)
       return NextResponse.json({ success: false, error: 'Password minimal 8 karakter' }, { status: 400 })
 

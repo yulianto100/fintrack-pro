@@ -11,6 +11,7 @@
 
 import type { Goal, BudgetStatus, Transaction } from '@/types'
 import { formatCurrency } from '@/lib/utils'
+import { isExpenseForSummary } from './transaction-rules'
 
 // ─────────────────────────────────────────────────────────────
 // TYPES
@@ -68,7 +69,7 @@ function sumTx(
   month?: string
 ): number {
   return txs
-    .filter((t) => t.type === type && (!month || (t.date || '').startsWith(month)))
+    .filter((t) => (type === 'expense' ? isExpenseForSummary(t) : t.type === type) && (!month || (t.date || '').startsWith(month)))
     .reduce((s, t) => s + t.amount, 0)
 }
 

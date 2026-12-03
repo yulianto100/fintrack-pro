@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   X, TrendingUp, AlertCircle, CheckCircle2,
@@ -130,6 +130,7 @@ export function InvestasiModal({ walletBalances, onClose, onSuccess }: Props) {
   const [walletAccountId, setWalletAccountId] = useState('')
   const [walletAccounts,  setWalletAccounts ] = useState<WalletAccount[]>([])
   const [saving,         setSaving        ] = useState(false)
+  const requestIdRef = useRef(crypto.randomUUID())
 
   useEffect(() => {
     fetch('/api/wallet-accounts').then(r => r.json())
@@ -228,7 +229,8 @@ export function InvestasiModal({ walletBalances, onClose, onSuccess }: Props) {
     const post = async (url: string, payload: Record<string, unknown>) => {
       const res  = await fetch(url, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, requestId: requestIdRef.current,
+          funding: { wallet, ...(walletAccountId && { walletAccountId }) } }),
       })
       const json = await res.json()
       if (!json.success) throw new Error(json.error || 'Gagal menyimpan ke portfolio')
@@ -265,44 +267,12 @@ export function InvestasiModal({ walletBalances, onClose, onSuccess }: Props) {
     }
   }
 
-  /** Find or create a "Tabungan" expense category */
-  async function getOrCreateTabunganCategory(): Promise<{ id: string; name: string; icon: string }> {
-    try {
-      const res  = await fetch('/api/categories?type=expense')
-      const json = await res.json()
-      if (json.success && Array.isArray(json.data)) {
-        const found = json.data.find((c: { name: string }) => c.name.toLowerCase() === 'tabungan')
-        if (found) return { id: found.id, name: found.name, icon: found.icon }
-      }
-      const cr = await fetch('/api/categories', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Tabungan', type: 'expense', icon: '🏦', color: '#22C55E' }),
-      })
-      const cj = await cr.json()
-      if (cj.success) return { id: cj.data.id, name: 'Tabungan', icon: '🏦' }
-    } catch { /* fall through */ }
-    return { id: '', name: 'Tabungan', icon: '🏦' }
-  }
-
   const handleSubmit = async () => {
     if (!investType || !submitReady || insufficient) return
     setSaving(true)
     try {
-      const date     = todayStr()
-      const category = await getOrCreateTabunganCategory()
-      const txRes = await fetch('/api/transactions', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'expense', amount: total, wallet,
-          ...(walletAccountId ? { walletAccountId } : {}),
-          description: getDescription(), date,
-          categoryId: category.id, categoryName: category.name,
-          categoryIcon: category.icon, tags: ['investasi'],
-        }),
-      })
-      const txJson = await txRes.json()
-      if (!txJson.success) throw new Error(txJson.error || 'Gagal membuat transaksi')
-      await addToPortfolio(date)
+      await addToPortfolio(todayStr())
+      requestIdRef.current = crypto.randomUUID()
       // Sync wallet account balances so stored balance reflects the deduction immediately
       try { await fetch('/api/wallet-accounts/sync', { method: 'POST' }) } catch { /* silent */ }
       window.dispatchEvent(new CustomEvent('fintrack:wallet-updated'))

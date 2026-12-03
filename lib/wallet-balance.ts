@@ -3,6 +3,18 @@ import { safeNum } from './safe-num'
 import type { getAdminDatabase } from './firebase-admin'
 import type { Transaction, WalletType } from '../types'
 
+export function calculateWalletTotals(
+  transactions: Transaction[], accounts: Array<{ type: 'bank' | 'ewallet'; balance: number }>,
+): Record<WalletType, number> {
+  const totals = {
+    cash: calculateWalletBalance(transactions, 'cash'),
+    bank: calculateWalletBalance(transactions, 'bank'),
+    ewallet: calculateWalletBalance(transactions, 'ewallet'),
+  }
+  for (const account of accounts) totals[account.type] += safeNum(account.balance)
+  return totals
+}
+
 export function calculateWalletBalance(
   transactions: Transaction[],
   wallet: WalletType,

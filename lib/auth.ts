@@ -4,6 +4,7 @@ import CredentialsProvider from 'next-auth/providers/credentials'
 import { getAdminDatabase } from './firebase-admin'
 import { lookupEmailUid } from './email-index'
 import bcrypt from 'bcryptjs'
+import { consumeRateLimit, requestIp } from './rate-limit'
 
 // ─── User setup ───────────────────────────────────────────────────────────────
 export async function ensureUserSetup(uid: string, data: {
@@ -78,8 +79,12 @@ export const authOptions: NextAuthOptions = {
         identifier: { label: 'Email atau Username', type: 'text'     },
         password:   { label: 'Password',            type: 'password' },
       },
-      async authorize(creds) {
-        if (!creds?.identifier || !creds?.password) return null
+      async authorize(creds, req) {
+        if (typeof creds?.identifier !== 'string' || typeof creds?.password !== 'string' || !creds.identifier || !creds.password || creds.identifier.length > 254) return null
+        const identity = creds.identifier.trim().toLowerCase()
+        const ip = requestIp(req?.headers || {})
+        if (!await consumeRateLimit('login-ip', ip, 50) || !await consumeRateLimit('login-account', identity, 10))
+          throw new Error('Terlalu banyak percobaan login. Coba lagi dalam 15 menit.')
 
         const db         = getAdminDatabase()
         const identifier = creds.identifier.trim()
@@ -105,7 +110,7 @@ export const authOptions: NextAuthOptions = {
         const authSnap = await db.ref(`users/${uid}/auth`).get()
         if (!authSnap.exists()) throw new Error(invalid)
 
-        const auth = authSnap.val() as { passwordHash?: string; username?: string; email?: string }
+        const auth = authSnap.val() as { passwordHash?: string; username?: string; email?: string; sessionVersion?: number }
         if (!auth.passwordHash) throw new Error(invalid)
 
         const valid = await bcrypt.compare(creds.password, auth.passwordHash)
@@ -116,6 +121,7 @@ export const authOptions: NextAuthOptions = {
 
         return {
           id:    uid,
+          sessionVersion: Number(auth.sessionVersion || 0),
           email: auth.email || identifier,
           name:  auth.username || profile.name || identifier,
           image: profile.image || null,
@@ -169,6 +175,13 @@ export const authOptions: NextAuthOptions = {
             token.profileCompleted = false
           }
         }
+      }
+      const sessionUid = (token.uid as string | undefined) || token.sub
+      if (sessionUid) {
+        const versionSnap = await getAdminDatabase().ref(`users/${sessionUid}/auth/sessionVersion`).get()
+        const version = Number(versionSnap.val() || 0)
+        if (user?.id) token.sessionVersion = account?.provider === 'credentials' ? Number(user.sessionVersion || 0) : version
+        if (Number(token.sessionVersion || 0) !== version) throw new Error('Sesi berakhir, silakan login ulang')
       }
       return token
     },
