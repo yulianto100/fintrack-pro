@@ -225,7 +225,11 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
       {/* ── Bottom navigation ── */}
       <nav
         className="fixed left-0 right-0 z-40 px-3 pointer-events-none"
-        style={{ bottom: 'max(10px, env(safe-area-inset-bottom, 0px))' }}
+        style={{
+          bottom: 0,
+          paddingBottom: 'max(8px, env(safe-area-inset-bottom, 0px))',
+          background: 'var(--surface-nav)',
+        }}
         aria-label="Navigasi utama"
       >
         <div

@@ -353,6 +353,23 @@ test('same-millisecond avatar uploads keep profile URL and stored object token a
   assert.equal(profileToken, objects.get(profile.avatarPath));
 });
 
+test('bottom navigation docks at the viewport edge while keeping home-indicator space inside', () => {
+  const file = 'app/(dashboard)/layout.tsx';
+  const ast = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let style;
+  function visit(node) {
+    if (ts.isJsxOpeningElement(node) && node.tagName.getText(ast) === 'nav') {
+      const prop = node.attributes.properties.find(p => p.name?.getText(ast) === 'style');
+      style = vm.runInNewContext(`(${prop.initializer.expression.getText(ast)})`);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  assert.equal(style.bottom, 0);
+  assert.equal(style.paddingBottom, 'max(8px, env(safe-area-inset-bottom, 0px))');
+  assert.equal(style.background, 'var(--surface-nav)');
+});
+
 test('paid bill amount cannot drift from its recorded ledger payment', async () => {
   const db = new Database({
     locks: {},
