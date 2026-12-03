@@ -19,20 +19,23 @@ export function useApiData<T>(
   const [error, setError] = useState<string | null>(null)
   const timer = useRef<NodeJS.Timeout>()
   const mountedRef = useRef(true)
+  const requestSequence = useRef(0)
   // Keep a stable ref to the latest url so refetch() always uses current url
   const urlRef = useRef(url)
   urlRef.current = url
 
   const fetch_ = useCallback(async () => {
     const currentUrl = urlRef.current
+    const sequence = ++requestSequence.current
     if (!currentUrl) return
+    const current = () => mountedRef.current && sequence === requestSequence.current && currentUrl === urlRef.current
     try {
       const result = await apiFetch<T>(currentUrl)
-      if (mountedRef.current) { setData(result); setError(null) }
+      if (current()) { setData(result); setError(null) }
     } catch (err) {
-      if (mountedRef.current) setError(String(err))
+      if (current()) setError(String(err))
     } finally {
-      if (mountedRef.current) setLoading(false)
+      if (current()) setLoading(false)
     }
   }, []) // stable — never recreated
 
@@ -53,6 +56,7 @@ export function useApiData<T>(
 
     return () => {
       mountedRef.current = false
+      requestSequence.current++
       clearInterval(timer.current)
     }
   }, [url, refreshMs]) // fetch_ intentionally omitted — it's stable

@@ -68,6 +68,16 @@ test('10: chat retries reuse one intent key after a lost response', async () => 
   assert.equal(intent.current, 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb');
 });
 
+test('14: latest request wins even if an older same-URL poll finishes last', async () => {
+  const pending = []; let state; const requestSequence = { current: 0 }; const urlRef = { current: '/api/fixture' };
+  const fetch = callback('hooks/useApiData.ts', 'fetch_', {
+    useCallback: fn => fn, urlRef, mountedRef: { current: true }, requestSequence,
+    apiFetch: () => new Promise(resolve => pending.push(resolve)), setData: value => { state = value; }, setError() {}, setLoading() {},
+  });
+  const first = fetch(); const second = fetch(); pending[1](['new']); await second; pending[0](['old']); await first;
+  assert.equal(state[0], 'new');
+});
+
 test('6: transaction editor sends explicit null for cleared wallet IDs', async () => {
   let sent;
   const save = callback('components/transactions/TransactionModal.tsx', 'handleSave', {
