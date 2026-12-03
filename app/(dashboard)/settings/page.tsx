@@ -18,6 +18,7 @@ import { toastUndo } from '@/lib/toast-undo'
 import { SkeletonRow } from '@/components/shared/Skeleton'
 import { ACCENTS, applyAccent, getStoredAccent, storeAccent, type AccentId } from '@/lib/accent'
 import { ThemeToggle } from '@/components/ThemeToggle'
+import { FinancialBackup } from '@/components/settings/FinancialBackup'
 
 export default function SettingsPage() {
   const { data: session } = useSession()
@@ -655,6 +656,8 @@ export default function SettingsPage() {
           )}
         </AnimatePresence>
       </motion.div>
+
+      <FinancialBackup />
 
       {/* Export / Import */}
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.16 }}
