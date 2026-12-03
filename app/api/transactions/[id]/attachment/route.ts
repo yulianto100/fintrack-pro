@@ -9,6 +9,11 @@ export const runtime = 'nodejs'
 
 const MAX_SIZE = 6 * 1024 * 1024
 const ALLOWED = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf'])
+class AttachmentConflict extends Error {}
+async function updateAttachment(ref: ReturnType<ReturnType<typeof getAdminDatabase>['ref']>, fields: Record<string, unknown>) {
+  const result = await ref.transaction(current => current === null ? current : { ...current, ...fields })
+  if (!result.committed || !result.snapshot.exists()) throw new AttachmentConflict('Transaksi berubah atau dihapus')
+}
 
 /**
  * Sniff magic bytes — the client MIME type is attacker-controlled, so a file
@@ -140,7 +145,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
       const url = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${downloadToken}`
 
-      await txRef.update({
+      await updateAttachment(txRef, {
         attachmentUrl: url,
         attachmentPath: path,
         attachmentType,
@@ -164,13 +169,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
       return NextResponse.json({ success: true, data: { url, path, type: attachmentType, size: upload.size } })
     } catch (storageError) {
+      if (storageError instanceof AttachmentConflict) {
+        try { await getAdminStorageBucket().file(path).delete({ ignoreNotFound: true }) } catch { /* best-effort orphan cleanup */ }
+        throw storageError
+      }
       console.warn('[POST attachment] storage tidak tersedia, menyimpan struk di database', storageError)
     }
 
     const version = Date.now()
     const url = createDatabaseAttachmentUrl(txId, version)
 
-    await txRef.update({
+    await updateAttachment(txRef, {
       attachmentUrl: url,
       attachmentPath: null,
       attachmentType,
@@ -193,6 +202,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
     return NextResponse.json({ success: true, data: { url, path: null, type: attachmentType, size: upload.size } })
   } catch (err) {
+    if (err instanceof AttachmentConflict) return NextResponse.json({ success: false, error: err.message }, { status: 409 })
     console.error('[POST /api/transactions/[id]/attachment]', err)
     return NextResponse.json({ success: false, error: 'Gagal upload struk' }, { status: 500 })
   }
@@ -258,7 +268,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
       }
     }
 
-    await txRef.update({
+    await updateAttachment(txRef, {
       attachmentUrl: null,
       attachmentPath: null,
       attachmentType: null,
@@ -272,6 +282,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
 
     return NextResponse.json({ success: true })
   } catch (err) {
+    if (err instanceof AttachmentConflict) return NextResponse.json({ success: false, error: err.message }, { status: 409 })
     console.error('[DELETE attachment]', err)
     return NextResponse.json({ success: false, error: 'Gagal hapus struk' }, { status: 500 })
   }

@@ -48,6 +48,14 @@ test('8: cron refuses a schedule edited after its snapshot instead of executing 
   assert.equal(db.get(p('transactions/recur_schedule_2026-12-03/amount')), 50);
 });
 
+test('9: attachment upload cannot recreate transaction deleted during file preparation', async () => {
+  const db = walletFixture();
+  const handler = route('app/api/transactions/[id]/attachment/route.ts', db, {}, { '@/lib/firebase-admin': { getAdminDatabase: () => db, getAdminStorageBucket: () => { throw new Error('fixture unavailable'); } } });
+  const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const result = await handler.POST({ formData: async () => { db.put(p('transactions/old'), null); return { get: () => ({ type: 'image/png', size: bytes.length, arrayBuffer: async () => bytes }) }; } }, params('old'));
+  assert.equal(result.status, 409); assert.equal(db.get(p('transactions/old')), undefined);
+});
+
 test('6: transaction editor sends explicit null for cleared wallet IDs', async () => {
   let sent;
   const save = callback('components/transactions/TransactionModal.tsx', 'handleSave', {
