@@ -138,6 +138,8 @@ export async function PATCH(request: Request) {
           await payoutMaturedSBN(db, userId, id, snap.val() as SBNHolding)
         }
       } catch (payoutErr) {
+        if (payoutErr instanceof Error && payoutErr.message.startsWith('PAYOUT_REVIEW_REQUIRED:'))
+          return NextResponse.json({ success: false, code: 'PAYOUT_REVIEW_REQUIRED', error: 'Pencairan lama perlu verifikasi. Saldo tidak ditambah otomatis.' }, { status: 409 })
         console.warn('[PATCH /api/portfolio/sbn] payout deferred to cron:', payoutErr)
       }
     }

@@ -158,11 +158,16 @@ export default function SBNPage() {
     if (!maturedNow.length) return
     for (const h of maturedNow) {
       try {
-        await fetch('/api/portfolio/sbn', {
+        const response = await fetch('/api/portfolio/sbn', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: h.id, status: 'matured' }),
         })
+        const result = await response.json()
+        if (!response.ok || !result.success) {
+          toast.error(result.error || 'Pencairan belum terkonfirmasi', { id: `sbn-payout-${h.id}` })
+          continue
+        }
         // Payout income transaction is created server-side by the PATCH
         // handler (idempotent, keyed `sbn_payout_<id>`) — the browser must
         // NOT create its own income row or the payout can double.

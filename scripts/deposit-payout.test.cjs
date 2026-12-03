@@ -80,11 +80,12 @@ test('existing deterministic transaction backfills durable receipt without credi
   assert.equal(db.get(depPath).payoutTransactionId,txKey); assert.equal(db.get(accountPath).balance,500);
   db.put(txPath,null); await payout(db,userId,depositId,deposit); assert.equal(db.get(txPath),undefined);
 });
-test('legacy payout backfills receipt then survives transaction deletion', async () => {
+test('unlinked legacy payout requires verification instead of guessing its holding', async () => {
   const db = new Database(); const path = `users/${userId}/transactions/legacy`;
   db.put(path,{ id:'legacy', type:'income', description:'Deposito jatuh tempo: Fixture', amount:110, createdAt:'2020-01-01T00:00:00Z' });
-  await payout(db,userId,depositId,deposit); assert.equal(db.get(depPath).payoutTransactionId,'legacy'); assert.equal(db.get(accountPath).balance,500);
-  db.put(path,null); await payout(db,userId,depositId,deposit); assert.equal(db.get(txPath),undefined);
+  await assert.rejects(() => payout(db,userId,depositId,deposit), /PAYOUT_REVIEW_REQUIRED/);
+  assert.equal(db.get(depPath).payoutTransactionId,undefined); assert.equal(db.get(accountPath).balance,500);
+  assert.equal(db.get(`users/${userId}/financialRequests/payout-reviews/deposits/${depositId}`).status,'pending');
 });
 test('amount is read from current record, not stale argument', async () => {
   const db = new Database({ ...deposit,finalValue:125 }); await payout(db,userId,depositId,deposit); assert.equal(db.get(txPath).amount,125);
@@ -93,8 +94,8 @@ test('invalid current payout makes no financial writes', async () => {
   const db = new Database({ ...deposit,finalValue:0 }); await payout(db,userId,depositId,deposit); assert.equal(db.writes.length,0);
 });
 test('future active deposit unchanged across cron calls', async () => {
-  activeDb = new Database({ ...deposit,status:'active',maturityDate:'2099-01-01' }); const before=JSON.stringify(activeDb.data);
-  await cron(); await cron(); assert.equal(JSON.stringify(activeDb.data),before); assert.equal(notifications,0);
+  activeDb = new Database({ ...deposit,status:'active',maturityDate:'2099-01-01' }); const before=JSON.stringify(activeDb.data), noticesBefore=notifications;
+  await cron(); await cron(); assert.equal(JSON.stringify(activeDb.data),before); assert.equal(notifications,noticesBefore);
 });
 test('daily cron respects receipt after deleted payout row', async () => {
   activeDb = new Database({ ...deposit,payoutTransactionId:txKey,maturedAt:'2020-01-01T00:00:00Z' });

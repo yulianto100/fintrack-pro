@@ -103,11 +103,16 @@ export default function DepositoPage() {
 
     for (const d of matured) {
       try {
-        await fetch('/api/portfolio/deposits', {
+        const response = await fetch('/api/portfolio/deposits', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: d.id, status: 'matured', updatedAt: new Date().toISOString() }),
         })
+        const result = await response.json()
+        if (!response.ok || !result.success) {
+          toast.error(result.error || 'Pencairan belum terkonfirmasi', { id: `deposit-payout-${d.id}` })
+          continue
+        }
         // Payout income transaction + wallet credit are created server-side by
         // the PATCH handler (idempotent, keyed `deposit_payout_<id>`) — the
         // browser must NOT create its own income row or the payout can double.

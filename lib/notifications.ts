@@ -23,6 +23,18 @@ export async function sendPushNotification(
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
+async function requirePayoutReview(db: ReturnType<typeof getAdminDatabase>, userId: string, scope: 'deposits' | 'sbn', id: string): Promise<never> {
+  const reviewRef = db.ref(`users/${userId}/financialRequests/payout-reviews/${scope}/${id}`)
+  if (!(await reviewRef.get()).exists())
+    await reviewRef.set({ status: 'pending', reason: 'unlinked_legacy_payout', createdAt: new Date().toISOString() })
+  await persistNotificationOnce(userId, `payout_review_${scope}_${id}`, {
+    type: 'general', title: 'Pencairan investasi perlu verifikasi',
+    message: 'Ada transaksi lama yang belum dapat dikaitkan ke investasi ini. Verifikasi pencairan; saldo tidak dikredit ulang otomatis.',
+    icon: '⚠️', link: scope === 'deposits' ? '/portfolio/deposito' : '/portfolio/sbn',
+  }).catch((error) => console.warn('[payout review notification]', error))
+  throw Object.assign(new Error('PAYOUT_REVIEW_REQUIRED: transaksi pencairan lama perlu verifikasi'), { code: 'PAYOUT_REVIEW_REQUIRED' })
+}
+
 function milestoneList(bankName: string) {
   return [
     { days: 3, key: 'h3', title: `Deposito ${bankName} jatuh tempo dalam 3 hari` },
@@ -36,8 +48,8 @@ function milestoneList(bankName: string) {
  * Server-side payout for a matured deposit.
  * Idempotent:
  *  - deterministic tx key `deposit_payout_<id>` (new flow), and
- *  - legacy detection of the browser-created payout (same description+amount)
- * so the browser auto-complete flow and this cron can never double-credit.
+ *  - durable markers on the holding.
+ * Unlinked legacy payouts require review; equal descriptions/amounts do not prove ownership.
  */
 export async function payoutMaturedDeposit(
   db: ReturnType<typeof getAdminDatabase>,
@@ -80,8 +92,7 @@ export async function payoutMaturedDeposit(
   const txSnap = await db.ref(`users/${userId}/transactions`).get()
   const allTxs: Transaction[] = txSnap.exists() ? Object.values(txSnap.val()) : []
 
-  // Legacy: the browser used to create the payout income transaction itself
-  // (random key, same description + amount). Treat that as already paid.
+  // A legacy row has no holding identity; matching bank/amount must never assign its receipt.
   const legacyPaid = allTxs.find(
     (t) =>
       t.type === 'income' &&
@@ -90,14 +101,8 @@ export async function payoutMaturedDeposit(
       t.description === `Deposito jatuh tempo: ${deposit.bankName}` &&
       Math.abs(Number(t.amount || 0) - payout) < 1,
   )
-  if (legacyPaid) {
-    await depositRef.update({
-      status: 'matured',
-      payoutTransactionId: legacyPaid.id,
-      maturedAt: legacyPaid.createdAt || new Date().toISOString(),
-    })
-    return
-  }
+  if (legacyPaid || (await db.ref(`users/${userId}/financialRequests/payout-reviews/deposits/${depositId}`).get()).exists())
+    await requirePayoutReview(db, userId, 'deposits', depositId)
 
   const wallet = (deposit.targetWallet as WalletType) || 'bank'
   const accountId = deposit.targetWalletAccountId
@@ -166,9 +171,8 @@ export async function payoutMaturedDeposit(
 }
 
 /**
- * Server-side payout for a matured SBN holding. Idempotent via deterministic
- * tx key `sbn_payout_<id>` + legacy detection of the browser-created row, so
- * the PATCH route and the daily cron can never double-credit.
+ * Server-side payout for a matured SBN holding, keyed by holding identity.
+ * Durable markers suppress replay; unlinked legacy rows require verification.
  */
 export async function payoutMaturedSBN(
   db: ReturnType<typeof getAdminDatabase>,
@@ -211,14 +215,8 @@ export async function payoutMaturedSBN(
       t.description === `SBN jatuh tempo: ${holding.seri}` &&
       Math.abs(Number(t.amount || 0) - payout) < 1,
   )
-  if (legacyPaid) {
-    await holdingRef.update({
-      status: 'matured',
-      payoutTransactionId: legacyPaid.id,
-      maturedAt: legacyPaid.createdAt || new Date().toISOString(),
-    })
-    return
-  }
+  if (legacyPaid || (await db.ref(`users/${userId}/financialRequests/payout-reviews/sbn/${sbnId}`).get()).exists())
+    await requirePayoutReview(db, userId, 'sbn', sbnId)
 
   let categoryId = 'sbn_payout'
   let categoryName = 'Investasi'

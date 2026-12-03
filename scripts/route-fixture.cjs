@@ -60,7 +60,7 @@ function load(relative,db,extra={},globals={}) {
       throw new Error(`Missing module ${name}`);
     }
     const js=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true,jsx:ts.JsxEmit.ReactJSX}}).outputText;
-    vm.runInNewContext(js,{module,exports:module.exports,require:requireFrom,Buffer,URL,URLSearchParams,Headers,Date,Math,Number,Object,Promise,process:{env:{}},setTimeout,clearTimeout,console:{log(){},warn(){},error(){}},...globals},{filename:file});
+    vm.runInNewContext(js,{module,exports:module.exports,require:requireFrom,Buffer,URL,URLSearchParams,Headers,Error,Date,Math,Number,Object,Promise,process:{env:{}},setTimeout,clearTimeout,console:{log(){},warn(){},error(){}},...globals},{filename:file});
     return module.exports;
   }
   return compile(path.join(root,relative));
