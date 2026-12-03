@@ -198,6 +198,39 @@ test('11: full-history client follows pages and never publishes a partial change
   assert.deepEqual(JSON.parse(JSON.stringify(result)).map(row => row.id), ['a', 'b']); assert.equal(attempts, 4);
 });
 
+for (const mode of ['reject', 'non-success']) test(`18 review: failed gold fetch ${mode} retains price but clears live status`, async () => {
+  const cached = { antam: { sellPrice: 120, isLive: true } }; let saved, live;
+  const fetchPrices = callback('hooks/usePrices.ts', 'fetch_', {
+    useCallback: fn => fn, goldPrices: cached, pricesRef: { current: cached },
+    setGoldPrices: (value, isLive) => { saved = value; live = isLive; }, console: { error() {} },
+    fetch: async () => { if (mode === 'reject') throw new Error('Fixture unavailable'); return { ok: false, json: async () => ({ success: false }) }; },
+  }, 'useGoldPrices');
+  await fetchPrices(); assert.equal(saved?.antam.sellPrice, 120); assert.equal(saved.antam.isLive, false); assert.equal(live, false);
+});
+
+test('12 review: purchase filter runs before card limit even after100 payments', async () => {
+  const transactions = { buy: tx('buy', 'credit_expense', 200, { creditCardId: 'card', paymentMethod: 'credit_card', date: '2026-12-01' }) };
+  for (let i = 0; i < 100; i++) transactions['pay' + i] = tx('pay' + i, 'transfer', 1, { creditCardId: 'card', categoryId: 'credit_card_payment', tags: ['credit_card_payment'], date: '2026-12-02' });
+  const result = await route('app/api/transactions/route.ts', new Database({ transactions })).GET({ url: 'https://fixture.invalid/api/transactions?creditCardId=card&cardPurchases=1&limit=30' });
+  assert.equal(result.status, 200); assert.equal(result.data.data.length, 1); assert.equal(result.data.data[0].id, 'buy');
+});
+
+for (const method of ['credit_expense', 'legacy']) test(`12–13 review: account summary ignores ${method} card charges carrying old account ID`, async () => {
+  const db = new Database({ transactions: { card: tx('card', method === 'legacy' ? 'expense' : 'credit_expense', 20, { wallet: 'bank', walletAccountId: 'bank', creditCardId: 'card', paymentMethod: 'credit_card' }), receipt: tx('receipt', 'loan_repayment', 50, { wallet: 'bank', walletAccountId: 'bank' }) } });
+  const result = await route('app/api/transactions/route.ts', db).GET({ url: 'https://fixture.invalid/api/transactions?walletAccountId=bank&limit=1' });
+  assert.equal(result.status, 200); assert.equal(result.data.summary.account.income, 50); assert.equal(result.data.summary.account.expense, 0); assert.equal(result.data.summary.account.count, 1);
+});
+
+test('15 review: protected bulk recategorization reports failures without a zero-success toast', async () => {
+  const successes = [], errors = [];
+  const apply = callback('app/(dashboard)/transactions/page.tsx', 'handleApplyBulkCategory', {
+    useCallback: fn => fn, selectedIds: new Set(['pay']), setShowBulkCategoryPicker() {}, exitSelectionMode() {}, refetch() {},
+    toast: { success: text => successes.push(text), error: text => errors.push(text) },
+    fetch: async () => ({ ok: true, json: async () => ({ success: true, data: { updated: 0, failed: ['pay'] } }) }),
+  });
+  await apply('food'); assert.equal(successes.length, 0); assert.ok(errors.some(text => text.includes('1')));
+});
+
 test('6: transaction editor sends explicit null for cleared wallet IDs', async () => {
   let sent;
   const save = callback('components/transactions/TransactionModal.tsx', 'handleSave', {

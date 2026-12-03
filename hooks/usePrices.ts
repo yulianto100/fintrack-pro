@@ -18,17 +18,21 @@ interface GoldPricesResponse {
 // ─── Gold prices (global Zustand store) ──────────────────────────────────────
 export function useGoldPrices() {
   const { goldPrices, goldLastUpdated, goldIsLive, goldLoading, setGoldPrices } = useStore()
+  const pricesRef = useRef(goldPrices)
+  pricesRef.current = goldPrices
   const timer = useRef<NodeJS.Timeout>()
 
   const fetch_ = useCallback(async () => {
     try {
       const res  = await fetch('/api/prices/gold', { cache: 'no-store' })
       const json = await res.json() as GoldPricesResponse
-      if (json.success && json.data) {
-        const hasLiveVendor = Object.values(json.data).some((price) => price.isLive)
-        setGoldPrices(json.data, json.meta?.isLive ?? hasLiveVendor)
-      }
+      if (!res.ok || !json.success || !json.data) throw new Error('Harga emas tidak tersedia')
+      const hasLiveVendor = Object.values(json.data).some((price) => price.isLive)
+      setGoldPrices(json.data, json.meta?.isLive ?? hasLiveVendor)
     } catch (err) {
+      const stale = Object.fromEntries(Object.entries(pricesRef.current || {}).map(([source, price]) =>
+        [source, { ...price, isLive: false, staleSince: price.staleSince || new Date().toISOString() }]))
+      setGoldPrices(stale, false)
       console.error('[useGoldPrices]', err)
     }
   }, [setGoldPrices])

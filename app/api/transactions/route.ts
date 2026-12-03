@@ -5,7 +5,7 @@ import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
-import { isExpenseForSummary, hasCreditCardPaymentMarker, isIncomeForWalletBalance } from '@/lib/transaction-rules'
+import { isExpenseForSummary, hasCreditCardPaymentMarker, isIncomeForWalletBalance, isExpenseForWalletBalance, isCreditCardPurchase } from '@/lib/transaction-rules'
 import { todayDateKey } from '@/lib/date-key'
 import { persistNotificationOnce } from '@/lib/notifications-store'
 import type { BudgetCategory, Transaction } from '@/types'
@@ -108,6 +108,7 @@ export async function GET(request: Request) {
       .map(([key, tx]) => { const { attachmentData: _data, ...metadata } = tx; return { ...metadata, id: key } })
 
     if (creditCardId) list = list.filter(t => t.creditCardId === creditCardId)
+    if (searchParams.get('cardPurchases') === '1') list = list.filter(isCreditCardPurchase)
     if (month)           list = list.filter((t) => t.date?.startsWith(month))
     if (categoryId)      list = list.filter((t) => t.categoryId === categoryId)
     if (type)            list = list.filter((t) => type === 'expense' ? isExpenseForSummary(t) : t.type === type)
@@ -125,8 +126,11 @@ export async function GET(request: Request) {
     const income = monthly.filter(t => t.type === 'income').reduce((sum, t) => sum + safeNum(t.amount), 0)
     const expense = monthly.filter(isExpenseForSummary).reduce((sum, t) => sum + safeNum(t.amount), 0)
     const account = monthly.reduce((sum, t) => {
-      const incoming = isIncomeForWalletBalance(t) || (t.type === 'transfer' && t.toWalletAccountId === walletAccountId && t.walletAccountId !== walletAccountId)
-      if (t.type === 'transfer' && t.walletAccountId === walletAccountId && t.toWalletAccountId === walletAccountId) return sum
+      const from = t.walletAccountId === walletAccountId
+      const to = t.toWalletAccountId === walletAccountId
+      const incoming = from && isIncomeForWalletBalance(t) || (t.type === 'transfer' && to && !from)
+      const outgoing = from && isExpenseForWalletBalance(t) || (t.type === 'transfer' && from && !to)
+      if (!incoming && !outgoing) return sum
       if (incoming) sum.income += safeNum(t.amount); else sum.expense += safeNum(t.amount)
       sum.count++
       return sum

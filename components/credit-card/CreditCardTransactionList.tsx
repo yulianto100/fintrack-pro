@@ -4,6 +4,7 @@ import { useMemo }          from 'react'
 import { motion }           from 'framer-motion'
 import { useApiList }       from '@/hooks/useApiData'
 import type { Transaction } from '@/types'
+import { isCreditCardPurchase } from '@/lib/transaction-rules'
 import { SkeletonRow } from '@/components/shared/Skeleton'
 
 interface Props {
@@ -42,13 +43,13 @@ function isEntertainment(tx: Transaction): boolean {
 }
 
 export function CreditCardTransactionList({ creditCardId, hidden = false }: Props) {
-  const { data: allTx, loading } = useApiList<Transaction>(`/api/transactions?creditCardId=${encodeURIComponent(creditCardId)}&limit=100`, { refreshMs: 15000 })
+  const { data: allTx, loading } = useApiList<Transaction>(`/api/transactions?creditCardId=${encodeURIComponent(creditCardId)}&cardPurchases=1&limit=30`, { refreshMs: 15000 })
 
   const transactions = useMemo(() =>
     allTx
       .filter(
         (tx) =>
-          tx.paymentMethod === 'credit_card' &&
+          isCreditCardPurchase(tx) &&
           tx.creditCardId  === creditCardId   &&
           !tx.tags?.includes('credit_card_payment')
       )

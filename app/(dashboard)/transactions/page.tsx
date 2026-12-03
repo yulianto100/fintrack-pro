@@ -301,7 +301,9 @@ export default function TransactionsPage() {
       if (!json.success) throw new Error(json.error || 'Gagal mengubah kategori')
 
       const updated = typeof json.data?.updated === 'number' ? json.data.updated : count
-      toast.success(`${updated} transaksi diperbarui ✓`)
+      const failed: string[] = Array.isArray(json.data?.failed) ? json.data.failed : []
+      if (updated > 0) toast.success(`${updated} transaksi diperbarui ✓`)
+      if (failed.length) toast.error(`${failed.length} transaksi tidak diperbarui`)
       refetch()
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Gagal mengubah kategori')
