@@ -2,6 +2,7 @@ import { getAdminDatabase } from './firebase-admin'
 import { persistNotificationOnce } from './notifications-store'
 import { calculateWalletBalance, inferOpeningBalance } from './wallet-balance'
 import { acquireFinancialLocks } from './financial-lock'
+import { todayDateKey } from './date-key'
 import type { Deposit, SBNHolding, Transaction, WalletType } from '@/types'
 
 type UserData = {
@@ -152,7 +153,7 @@ export async function payoutMaturedDeposit(
     categoryName,
     categoryIcon,
     description: `Deposito jatuh tempo: ${deposit.bankName}`,
-    date: now.slice(0, 10),
+    date: todayDateKey(),
     wallet,
     ...(accountId && { walletAccountId: accountId }),
     tags: ['deposit_payout'],
@@ -279,7 +280,7 @@ export async function payoutMaturedSBN(
     categoryName,
     categoryIcon,
     description: `SBN jatuh tempo: ${holding.seri}`,
-    date: now.slice(0, 10),
+    date: todayDateKey(),
     wallet: 'bank',
     tags: ['sbn_payout'],
     createdAt: now,
@@ -357,7 +358,7 @@ export async function creditInvestmentSale(
     categoryName,
     categoryIcon,
     description: params.description,
-    date: now.slice(0, 10),
+    date: todayDateKey(),
     wallet: params.wallet,
     ...(params.walletAccountId && { walletAccountId: params.walletAccountId }),
     tags: [params.tag],

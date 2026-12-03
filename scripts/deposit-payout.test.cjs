@@ -38,6 +38,7 @@ const mocks = {
   './firebase-admin': { getAdminDatabase: () => activeDb },
   './notifications-store': { persistNotificationOnce: async () => { notifications++; return 'fixture-notification'; } },
   './wallet-balance': wallet,
+  './date-key': load('lib/date-key.ts'),
   './financial-lock': { acquireFinancialLocks: async db => { const prior = db.lock; let release; db.lock = new Promise(r => { release = r; }); await prior; return async () => release(); } },
 };
 const sourcePath = process.env.PAYOUT_SOURCE || path.resolve(__dirname, '../lib/notifications.ts');

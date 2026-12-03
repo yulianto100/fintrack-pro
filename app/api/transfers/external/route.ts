@@ -8,6 +8,7 @@ import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
 import type { Transaction, WalletType } from '@/types'
 import { isValidDateKey } from '@/lib/utils'
+import { todayDateKey } from '@/lib/date-key'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -157,7 +158,7 @@ export async function POST(request: Request) {
         id: senderIdKey, userId: senderId, type: 'expense', amount: amt,
         categoryId: 'transfer', categoryName: 'Transfer', categoryIcon: '🔄',
         description: description || `Transfer ke @${receiverUsername}`,
-        date: date || now.split('T')[0], wallet: fromWallet,
+        date: date || todayDateKey(), wallet: fromWallet,
         ...(fromWalletAccountId && { walletAccountId: fromWalletAccountId }),
         tags: ['external-transfer'], isExternalTransfer: true, toUserId,
         toUserName: receiverUsername, createdAt: now, updatedAt: now,
@@ -166,7 +167,7 @@ export async function POST(request: Request) {
         id: receiverIdKey, userId: toUserId, type: 'income', amount: amt,
         categoryId: 'transfer', categoryName: 'Transfer', categoryIcon: '🔄',
         description: description || `Transfer dari @${senderUsername}`,
-        date: date || now.split('T')[0], wallet: receiverAccount.type as WalletType,
+        date: date || todayDateKey(), wallet: receiverAccount.type as WalletType,
         walletAccountId: toWalletAccountId, tags: ['external-transfer'],
         isExternalTransfer: true, fromUserId: senderId, fromUserName: senderUsername,
         createdAt: now, updatedAt: now,

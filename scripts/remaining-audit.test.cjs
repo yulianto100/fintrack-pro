@@ -135,6 +135,14 @@ test('16: SBN edits reject negative principal and store parsed numeric fields', 
   for (const field of ['nominal', 'annualRate', 'taxRate', 'tenorMonths']) assert.equal(typeof db.get(p('portfolio/sbn/asset/' + field)), 'number');
 });
 
+test('17: bill payment records WIB date at UTC month boundary', async () => {
+  const now = Date.parse('2026-12-31T18:30:00Z');
+  class Clock extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
+  const db = new Database({ locks: {}, transactions: { fund: tx('fund', 'income', 100) }, bills: { bill: { id: 'bill', name: 'Fixture', amount: 1, dueDate: '2027-01-01', isPaid: false } } });
+  const result = await route('app/api/bills/[id]/pay/route.ts', db, { Date: Clock }).POST(request({ wallet: 'cash' }), params('bill'));
+  assert.equal(result.status, 200); assert.equal(result.data.data.transaction.date, '2027-01-01'); assert.equal(db.get(p('bills/bill/paidDate')), '2027-01-01');
+});
+
 test('6: transaction editor sends explicit null for cleared wallet IDs', async () => {
   let sent;
   const save = callback('components/transactions/TransactionModal.tsx', 'handleSave', {

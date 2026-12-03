@@ -5,7 +5,7 @@ import { getAdminDatabase } from '@/lib/firebase-admin'
 import { isDatabaseKey } from '@/lib/firebase-key'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
-import { advanceDateKey } from '@/lib/date-key'
+import { advanceDateKey, todayDateKey } from '@/lib/date-key'
 import type { Bill, Transaction, WalletType } from '@/types'
 
 export const runtime = 'nodejs'
@@ -85,7 +85,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
     const txRef = db.ref(`users/${userId}/transactions`).push()
     const now = new Date().toISOString()
-    const today = now.slice(0, 10)
+    const today = todayDateKey()
     const tx: Transaction = {
       id: txRef.key!,
       userId,
