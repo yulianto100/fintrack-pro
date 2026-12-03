@@ -141,7 +141,9 @@ export function useTransactions() {
     } catch { toast.error('Gagal menghapus transaksi') }
   }, [refetch, syncWalletBalances])
 
-  const updateTransaction = useCallback(async (id: string, data: Partial<Transaction>) => {
+  const updateTransaction = useCallback(async (id: string, data: Omit<Partial<Transaction>, 'walletAccountId' | 'toWalletAccountId'> & {
+    walletAccountId?: string | null; toWalletAccountId?: string | null
+  }) => {
     try {
       const res  = await fetch(`/api/transactions/${id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
