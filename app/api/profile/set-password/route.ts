@@ -3,8 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import bcrypt from 'bcryptjs'
-import { emailHashKey, legacyEmailKey, findDuplicateEmailUid } from '@/lib/email-index'
-import { claimIdentity } from '@/lib/identity-claim'
+import { FirstPasswordError, installFirstPassword } from '@/lib/first-password'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -45,38 +44,12 @@ export async function POST(request: Request) {
     if (auth.passwordHash)
       return NextResponse.json({ success: false, error: 'Akun sudah memiliki password. Gunakan Ubah Password.' }, { status: 400 })
 
-    // Get email from profile if not in auth
-    const profileSnap = await db.ref(`users/${userId}/profile`).get()
-    const profile     = profileSnap.exists() ? profileSnap.val() : {}
-    const email       = auth.email || profile.email || ''
-
-    if (!email) return NextResponse.json({ success: false, error: 'Email akun tidak tersedia' }, { status: 400 })
-    const normEmail = email.toLowerCase().trim()
-    const duplicate = await findDuplicateEmailUid(db, normEmail)
-    if (duplicate && duplicate !== userId)
-      return NextResponse.json({ success: false, error: 'Email sudah digunakan akun lain' }, { status: 409 })
-    const claim = await claimIdentity(db, userId, normEmail)
-    if (!claim) return NextResponse.json({ success: false, error: 'Email sudah digunakan akun lain' }, { status: 409 })
-    try {
-      const passwordHash = await bcrypt.hash(newPassword, 12)
-      const legacyKey = legacyEmailKey(normEmail)
-      const legacy = await db.ref(`emailIndex/${legacyKey}`).get()
-      await db.ref().update({
-        [`users/${userId}/auth/passwordHash`]: passwordHash,
-        [`users/${userId}/auth/email`]: normEmail,
-        [`users/${userId}/auth/sessionVersion`]: Date.now(),
-        [`users/${userId}/auth/updatedAt`]: new Date().toISOString(),
-        [`emailIndex/${emailHashKey(normEmail)}`]: userId,
-        ...(!legacy.exists() || legacy.val() === userId ? { [`emailIndex/${legacyKey}`]: userId } : {}),
-        ...claim.activeUpdates(),
-      })
-    } catch (error) {
-      await claim.release().catch(() => {})
-      throw error
-    }
+    const passwordHash = await bcrypt.hash(newPassword, 12)
+    await installFirstPassword(db, userId, passwordHash)
 
     return NextResponse.json({ success: true, message: 'Password berhasil di-set! Sekarang kamu bisa login dengan email & password.' })
   } catch (err) {
+    if (err instanceof FirstPasswordError) return NextResponse.json({ success: false, error: err.message }, { status: err.status })
     console.error('[POST /api/profile/set-password]', err)
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
   }
