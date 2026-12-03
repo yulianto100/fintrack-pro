@@ -75,6 +75,8 @@ export async function GET(req: Request) {
               if (current === null) return current
               const schedule = current?.recurringTransactions?.[recurId]
               if (!schedule || !schedule.isActive || schedule.nextRunDate !== runDate) return undefined
+              if (['type', 'amount', 'wallet', 'walletAccountId', 'categoryId', 'categoryName', 'categoryIcon', 'description', 'frequency']
+                .some(field => (schedule[field] ?? null) !== (item[field as keyof RecurringTransaction] ?? null))) return undefined
               if (current.transactions?.[runKey]) return undefined
               const financialLocks = Object.values(current.locks?.financial || {}) as Array<{ expiresAt?: number }>
               if (financialLocks.some((lock) => Number(lock.expiresAt || 0) > Date.now())) return undefined

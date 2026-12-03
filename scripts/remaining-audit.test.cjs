@@ -31,6 +31,23 @@ for (const scope of ['stocks', 'gold', 'deposits', 'sbn', 'reksadana']) test(`7:
   assert.equal(db.get(p(`portfolio/${scope}/asset`)), undefined);
 });
 
+test('8: cron refuses a schedule edited after its snapshot instead of executing stale amount', async () => {
+  const schedule = { userId, type: 'expense', amount: 10, wallet: 'cash', categoryId: 'food', categoryName: 'Food', categoryIcon: 'x', description: 'Fixture', frequency: 'monthly', nextRunDate: '2026-12-03', isActive: true };
+  const db = new Database({ transactions: { fund: tx('fund', 'income', 100) }, recurringTransactions: { schedule } });
+  const original = db.ref.bind(db); let changed = false;
+  db.ref = (path = '') => {
+    const ref = original(path);
+    if (path === `users/${userId}`) { const transaction = ref.transaction; ref.transaction = async update => { if (!changed) { changed = true; db.put(p('recurringTransactions/schedule/amount'), 50); } return transaction(update); }; }
+    return ref;
+  };
+  const cron = route('app/api/cron/recurring/route.ts', db, { process: { env: { CRON_SECRET: 'fixture' } } });
+  assert.equal((await cron.GET({ headers: new Headers({ authorization: 'Bearer fixture' }) })).status, 200);
+  assert.equal(db.get(p('transactions/recur_schedule_2026-12-03')), undefined);
+  assert.equal(db.get(p('recurringTransactions/schedule/nextRunDate')), '2026-12-03');
+  assert.equal((await cron.GET({ headers: new Headers({ authorization: 'Bearer fixture' }) })).status, 200);
+  assert.equal(db.get(p('transactions/recur_schedule_2026-12-03/amount')), 50);
+});
+
 test('6: transaction editor sends explicit null for cleared wallet IDs', async () => {
   let sent;
   const save = callback('components/transactions/TransactionModal.tsx', 'handleSave', {
