@@ -79,7 +79,9 @@ export default function SettingsPage() {
     const item = recurringItems.find((i) => i.id === id)
     if (!item) return
     try {
-      await fetch(`/api/recurring-transactions/${id}`, { method: 'DELETE' })
+      const deleted = await fetch(`/api/recurring-transactions/${id}`, { method: 'DELETE' })
+      const deletedJson = await deleted.json()
+      if (!deleted.ok || !deletedJson.success) throw new Error('Gagal menghapus')
       setRecurringItems((prev) => prev.filter((i) => i.id !== id))
       toastUndo(`Transaksi berulang "${item.description}" dihapus`, async () => {
         const res = await fetch('/api/recurring-transactions', {
@@ -93,6 +95,9 @@ export default function SettingsPage() {
             categoryIcon: item.categoryIcon,
             wallet: item.wallet,
             walletAccountId: item.walletAccountId,
+            paymentMethod: item.paymentMethod,
+            creditCardId: item.creditCardId,
+            creditCardName: item.creditCardName,
             description: item.description,
             frequency: item.frequency,
           }),
@@ -100,11 +105,13 @@ export default function SettingsPage() {
         const json = await res.json()
         if (!json.success) throw new Error(json.error || 'Gagal memulihkan')
         if (json.data?.id) {
-          await fetch(`/api/recurring-transactions/${json.data.id}`, {
+          const restored = await fetch(`/api/recurring-transactions/${json.data.id}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ isActive: item.isActive, nextRunDate: item.nextRunDate }),
           })
+          const restoredJson = await restored.json()
+          if (!restored.ok || !restoredJson.success) throw new Error(restoredJson.error || 'Gagal memulihkan jadwal')
         }
         fetchRecurring()
       })
@@ -260,7 +267,9 @@ export default function SettingsPage() {
     const cat = categories.find((c) => c.id === id)
     if (!cat) return
     try {
-      await fetch(`/api/categories/${id}`, { method: 'DELETE' })
+      const deleted = await fetch(`/api/categories/${id}`, { method: 'DELETE' })
+      const deletedJson = await deleted.json()
+      if (!deleted.ok || !deletedJson.success) throw new Error('Gagal menghapus kategori')
       refetchCats()
       toastUndo(`Kategori "${cat.name}" dihapus`, async () => {
         const res = await fetch('/api/categories', {

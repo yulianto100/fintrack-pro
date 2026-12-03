@@ -903,11 +903,13 @@ function AkunContent() {
           const restoreJson = await restore.json()
           if (!restoreJson.success) throw new Error(restoreJson.error || 'Gagal memulihkan akun')
           if (restoreJson.data?.id && card?.used) {
-            await fetch(`/api/credit-cards/${restoreJson.data.id}`, {
+            const restored = await fetch(`/api/credit-cards/${restoreJson.data.id}`, {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ used: card.used }),
             })
+            const restoredJson = await restored.json()
+            if (!restored.ok || !restoredJson.success) throw new Error('Gagal memulihkan kartu sepenuhnya')
           }
         } else {
           const wallet = account._raw as WalletAccount | undefined

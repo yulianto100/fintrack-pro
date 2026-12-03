@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from 'next'
 import { Syne, Space_Grotesk, JetBrains_Mono } from 'next/font/google'
 import './globals.css'
 import { Providers } from './providers'
-import { Toaster } from 'react-hot-toast'
+import { AppToaster } from '@/components/shared/AppToaster'
 import { themeScript } from '@/lib/theme'
 
 const syne         = Syne({ subsets: ['latin'], variable: '--font-syne', display: 'swap' })
@@ -50,21 +50,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className={`${syne.variable} ${spaceGrotesk.variable} ${jetbrainsMono.variable}`}>
         <Providers>
           {children}
-          <Toaster
-            position="top-center"
-            toastOptions={{
-              style: {
-                background: 'var(--surface-close)',
-                color:      'var(--text-primary)',
-                border:     '1px solid var(--border)',
-                borderRadius: '12px',
-                fontFamily: 'var(--font-space)',
-                fontSize:   '0.875rem',
-              },
-              success: { iconTheme: { primary: '#22C55E', secondary: '#fff' } },
-              error:   { iconTheme: { primary: '#F87171', secondary: '#fff' } },
-            }}
-          />
+          <AppToaster />
         </Providers>
       </body>
     </html>

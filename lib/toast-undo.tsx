@@ -34,8 +34,8 @@ export function toastUndo(message: string, onUndo: () => void | Promise<void>, o
           display: 'flex',
           alignItems: 'center',
           gap: 12,
-          minWidth: 280,
-          maxWidth: 360,
+          minWidth: 0,
+          maxWidth: 'min(360px, calc(100vw - 84px))',
           opacity: t.visible ? 1 : 0,
           transform: t.visible ? 'translateY(0)' : 'translateY(8px)',
           transition: 'opacity 0.2s, transform 0.2s',
@@ -44,10 +44,15 @@ export function toastUndo(message: string, onUndo: () => void | Promise<void>, o
         <span style={{ flex: 1, fontSize: 13, lineHeight: 1.4 }}>{message}</span>
         <button
           type="button"
-          onClick={() => {
+          onClick={async () => {
+            if (undone) return
             undone = true
-            void onUndo()
             toast.dismiss(id)
+            try {
+              await onUndo()
+            } catch {
+              toast.error('Gagal memulihkan sepenuhnya. Periksa data sebelum mencoba lagi; jangan ulangi otomatis.')
+            }
           }}
           style={{
             background: 'var(--accent-dim)',
@@ -98,6 +103,7 @@ export function toastConfirm(message: string, onConfirm: () => void | Promise<vo
   const duration = opts?.duration ?? 8000
   const confirmLabel = opts?.confirmLabel ?? 'Hapus'
   const cancelLabel = opts?.cancelLabel ?? 'Batal'
+  let consumed = false
 
   return toast.custom(
     (t) => (
@@ -112,8 +118,8 @@ export function toastConfirm(message: string, onConfirm: () => void | Promise<vo
           display: 'flex',
           alignItems: 'center',
           gap: 10,
-          minWidth: 280,
-          maxWidth: 360,
+          minWidth: 0,
+          maxWidth: 'min(360px, calc(100vw - 84px))',
           opacity: t.visible ? 1 : 0,
           transform: t.visible ? 'translateY(0)' : 'translateY(8px)',
           transition: 'opacity 0.2s, transform 0.2s',
@@ -122,9 +128,15 @@ export function toastConfirm(message: string, onConfirm: () => void | Promise<vo
         <span style={{ flex: 1, fontSize: 13, lineHeight: 1.4 }}>{message}</span>
         <button
           type="button"
-          onClick={() => {
+          onClick={async () => {
+            if (consumed) return
+            consumed = true
             toast.dismiss(t.id)
-            void onConfirm()
+            try {
+              await onConfirm()
+            } catch {
+              toast.error('Aksi gagal atau belum terkonfirmasi. Periksa data sebelum mencoba lagi.')
+            }
           }}
           style={{
             padding: '6px 10px',

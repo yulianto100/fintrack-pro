@@ -51,22 +51,17 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ success: false, error: 'ID notifikasi tidak valid' }, { status: 400 })
     const db = getAdminDatabase()
     const ref = db.ref(`users/${userId}/notifications`)
-    const updates: Record<string, boolean> = {}
-
-    if (typeof body === 'object' && body !== null && 'all' in body && body.all === true) {
-      const snap = await ref.get()
-      if (snap.exists()) {
-        for (const key of Object.keys(snap.val() as Record<string, Notification>)) {
-          updates[`${key}/read`] = true
-        }
+    const all = typeof body === 'object' && body !== null && 'all' in body && body.all === true
+    const ids = typeof body === 'object' && body !== null && 'ids' in body && Array.isArray(body.ids) ? body.ids : []
+    await ref.transaction(current => {
+      if (current === null) return current
+      const next = { ...current }
+      for (const id of all ? Object.keys(current) : ids) {
+        if (typeof id === 'string' && current[id] && typeof current[id] === 'object')
+          next[id] = { ...current[id], read: true }
       }
-    } else if (typeof body === 'object' && body !== null && 'ids' in body && Array.isArray(body.ids)) {
-      for (const id of body.ids) {
-        if (typeof id === 'string') updates[`${id}/read`] = true
-      }
-    }
-
-    if (Object.keys(updates).length > 0) await ref.update(updates)
+      return next
+    })
     return NextResponse.json({ success: true })
   } catch (err) {
     console.error('[PATCH /api/notifications]', err)

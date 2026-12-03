@@ -104,7 +104,13 @@ function GoalsContent() {
   const handleDeleteGoal = useCallback(async (id: string) => {
     const goal = goals.find((g) => g.id === id)
     if (!goal) return
-    await fetch(`/api/goals/${id}`, { method: 'DELETE' })
+    try {
+      const deleted = await fetch(`/api/goals/${id}`, { method: 'DELETE' })
+      const deletedJson = await deleted.json()
+      if (!deleted.ok || !deletedJson.success) throw new Error('Gagal menghapus target')
+    } catch {
+      toast.error('Gagal menghapus target'); return
+    }
     refetchGoals()
     toastUndo(`Goal "${goal.title}" dihapus`, async () => {
       const res = await fetch('/api/goals', {
@@ -120,11 +126,13 @@ function GoalsContent() {
       const json = await res.json()
       if (!json.success) throw new Error(json.error || 'Gagal memulihkan')
       if (json.data?.id && goal.currentAmount > 0) {
-        await fetch(`/api/goals/${json.data.id}`, {
+        const restored = await fetch(`/api/goals/${json.data.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ currentAmount: goal.currentAmount }),
         })
+        const restoredJson = await restored.json()
+        if (!restored.ok || !restoredJson.success) throw new Error('Gagal memulihkan target sepenuhnya')
       }
       refetchGoals()
     })
@@ -182,7 +190,13 @@ function GoalsContent() {
   const handleDeleteBudget = useCallback(async (id: string, name: string) => {
     const budget = budgets.find((b) => b.id === id)
     if (!budget) return
-    await fetch(`/api/budget?id=${id}`, { method: 'DELETE' })
+    try {
+      const deleted = await fetch(`/api/budget?id=${id}`, { method: 'DELETE' })
+      const deletedJson = await deleted.json()
+      if (!deleted.ok || !deletedJson.success) throw new Error('Gagal menghapus budget')
+    } catch {
+      toast.error('Gagal menghapus budget'); return
+    }
     refetchBudgets()
     toastUndo(`Budget "${name}" dihapus`, async () => {
       const res = await fetch('/api/budget', {

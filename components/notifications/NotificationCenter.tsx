@@ -8,6 +8,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { Bell, Check, X, Trash2 } from 'lucide-react'
 import { useApiList } from '@/hooks/useApiData'
 import type { Notification } from '@/types'
+import toast from 'react-hot-toast'
 
 interface Props {
   open: boolean
@@ -31,22 +32,28 @@ function relativeTime(iso: string): string {
 
 export function NotificationCenter({ open, onClose }: Props) {
   const [filter, setFilter] = useState<'all' | 'unread' | 'money' | 'bills'>('all')
-  const { data: notifications, refetch } = useApiList<Notification>('/api/notifications', {
+  const { data: notifications, refetch, loading, error } = useApiList<Notification>('/api/notifications', {
     refreshMs: open ? 8000 : 60000,
+    refreshEvents: ['fintrack:notifications-updated'],
   })
+  const notifyChanged = useCallback(() => {
+    window.dispatchEvent(new Event('fintrack:notifications-updated'))
+  }, [])
 
   const handleMarkAllRead = useCallback(async () => {
     try {
-      await fetch('/api/notifications', {
+      const response = await fetch('/api/notifications', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ all: true }),
       })
-      refetch()
+      const json = await response.json()
+      if (!response.ok || !json.success) throw new Error('Gagal menandai notifikasi')
+      notifyChanged()
     } catch {
-      console.error('Failed to mark notifications as read')
+      toast.error('Gagal menandai notifikasi. Coba lagi.')
     }
-  }, [refetch])
+  }, [notifyChanged])
 
   const router = useRouter()
 
@@ -54,26 +61,34 @@ export function NotificationCenter({ open, onClose }: Props) {
     onClose()
     if (notification.link) router.push(notification.link)
     if (!notification.read) {
-      fetch('/api/notifications', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: [notification.id] }),
-      }).catch(() => {})
-      refetch()
+      try {
+        const response = await fetch('/api/notifications', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: [notification.id] }),
+        })
+        const json = await response.json()
+        if (!response.ok || !json.success) throw new Error('Gagal menandai notifikasi')
+        notifyChanged()
+      } catch {
+        toast.error('Gagal menandai notifikasi. Coba lagi.')
+      }
     }
-  }, [refetch, onClose, router])
+  }, [notifyChanged, onClose, router])
 
   const handleDelete = useCallback(async (id: string, event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation()
     event.preventDefault()
 
     try {
-      await fetch(`/api/notifications/${id}`, { method: 'DELETE' })
-      refetch()
+      const response = await fetch(`/api/notifications/${id}`, { method: 'DELETE' })
+      const json = await response.json()
+      if (!response.ok || !json.success) throw new Error('Gagal menghapus notifikasi')
+      notifyChanged()
     } catch {
-      console.error('Failed to delete notification')
+      toast.error('Gagal menghapus notifikasi. Coba lagi.')
     }
-  }, [refetch])
+  }, [notifyChanged])
 
   const hasUnread = notifications.some((notification) => !notification.read)
   const visibleNotifications = useMemo(() => notifications.filter((notification) => {
@@ -165,7 +180,11 @@ export function NotificationCenter({ open, onClose }: Props) {
             )}
 
             <div className="flex-1 overflow-y-auto">
-              {notifications.length === 0 ? (
+              {error ? (
+                <div role="alert" className="p-6 text-sm">Gagal memuat aktivitas. <button type="button" onClick={refetch} className="underline">Coba lagi</button></div>
+              ) : loading ? (
+                <p role="status" className="p-6 text-sm">Memuat aktivitas…</p>
+              ) : notifications.length === 0 ? (
                 <div className="p-10 text-center">
                   <Bell size={32} style={{ color: 'var(--text-muted)', margin: '0 auto 12px' }} />
                   <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -189,8 +208,10 @@ export function NotificationCenter({ open, onClose }: Props) {
                 <div className="space-y-1 p-2">
                   {visibleNotifications.map((notification) => {
                     const content = (
-                      <div
-                        className="group flex items-start gap-3 rounded-xl p-3"
+                      <button
+                        type="button"
+                        onClick={() => { void handleClick(notification) }}
+                        className="flex min-w-0 flex-1 items-start gap-3 rounded-xl p-3 text-left"
                         style={{
                           background: notification.read ? 'transparent' : 'rgba(34,197,94,0.07)',
                           border: '1px solid var(--border)',
@@ -229,27 +250,18 @@ export function NotificationCenter({ open, onClose }: Props) {
                             {relativeTime(notification.createdAt)}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={(event) => handleDelete(notification.id, event)}
-                          className="p-1 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100"
-                          style={{ color: 'var(--red)' }}
-                          aria-label="Hapus notifikasi"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
+                      </button>
                     )
 
                     return (
-                      <button
-                        key={notification.id}
-                        type="button"
-                        onClick={() => { void handleClick(notification) }}
-                        className="w-full text-left"
-                      >
+                      <div key={notification.id} className="flex items-center gap-1">
                         {content}
-                      </button>
+                        <button type="button" onClick={(event) => handleDelete(notification.id, event)}
+                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
+                          style={{ color: 'var(--red)' }} aria-label="Hapus notifikasi">
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
                     )
                   })}
                 </div>

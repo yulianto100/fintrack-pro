@@ -11,7 +11,7 @@ import type { Notification } from '@/types'
 export function NotificationBell() {
   const [open, setOpen] = useState(false)
   const [mounted, setMounted] = useState(false)
-  const { data: notifications } = useApiList<Notification>('/api/notifications', { refreshMs: 30000 })
+  const { data: notifications } = useApiList<Notification>('/api/notifications', { refreshMs: 30000, refreshEvents: ['fintrack:notifications-updated'] })
   const unread = notifications.filter((notification) => !notification.read).length
 
   // The bell lives inside <header>, which applies `backdrop-filter` for the

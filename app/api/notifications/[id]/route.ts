@@ -27,10 +27,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
     const db = getAdminDatabase()
     const id = (await params).id
     await db.ref(`users/${userId}/notifications/${id}`).remove()
-    // Keep the dedupe index from growing forever: drop the matching claim.
-    if (id.startsWith('dedupe_') && isDatabaseKey(id.slice('dedupe_'.length))) {
-      await db.ref(`users/${userId}/notificationIndex/${id.slice('dedupe_'.length)}`).remove().catch(() => {})
-    }
+    // Keep the event claim so the next producer run cannot recreate a dismissed reminder.
     return NextResponse.json({ success: true })
   } catch (err) {
     console.error('[DELETE /api/notifications/[id]]', err)

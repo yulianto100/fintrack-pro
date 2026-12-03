@@ -151,11 +151,6 @@ export function ChatInput() {
       } as Partial<import('@/types').Transaction> & { requestId: string })
       requestIdRef.current = crypto.randomUUID()
 
-      toast.success(
-        `✨ ${preview.type === 'income' ? 'Pemasukan' : 'Pengeluaran'} ${formatCurrency(preview.amount)} tercatat!`,
-        { duration: 3000 }
-      )
-
       // Reset
       setInput('')
       setPreview(null)
