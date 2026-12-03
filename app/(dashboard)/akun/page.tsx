@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 
 import { useAccounts }        from '@/hooks/useAccounts'
-import { useApiList }         from '@/hooks/useApiData'
+import { useApiList, useApiData } from '@/hooks/useApiData'
 import { useBalanceVisibility } from '@/hooks/useBalanceVisibility'
 import { AccountSummary }     from '@/components/account/AccountSummary'
 import { AccountInsights }    from '@/components/account/AccountInsights'
@@ -670,13 +670,15 @@ const WalletDetailSheet = memo(function WalletDetailSheet({ account, hidden, onC
 }) {
   const isEwallet = account.type === 'ewallet'
   const balance   = safeNumber(account.balance)
-  const { data: allTransactions, loading: transactionsLoading } = useApiList<Transaction>('/api/transactions', { refreshMs: 15000 })
+  const { data: allTransactions, loading: transactionsLoading } = useApiList<Transaction>(`/api/transactions?walletAccountId=${encodeURIComponent(account.id)}&limit=-1`, { refreshMs: 15000 })
   const providerName = account.providerName || account.name
 
-  const monthlySummary = useMemo(
-    () => getWalletMonthlySummary(allTransactions, account.id),
-    [allTransactions, account.id]
-  )
+  const { data: accountAggregate } = useApiData<{ account: { income: number; expense: number; count: number } }>(
+    `/api/transactions?walletAccountId=${encodeURIComponent(account.id)}&limit=1&view=summary`, { refreshMs: 15000 })
+  const monthlySummary = useMemo(() => {
+    const summary = getWalletMonthlySummary(allTransactions, account.id)
+    return accountAggregate ? { ...summary, ...accountAggregate.account, net: accountAggregate.account.income - accountAggregate.account.expense } : summary
+  }, [allTransactions, account.id, accountAggregate])
   const accountTransactions = useMemo(
     () => getAccountTransactions(allTransactions, account.id),
     [allTransactions, account.id]

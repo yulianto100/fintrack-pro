@@ -226,8 +226,10 @@ test('loan and fully paid repayment retries return the original success',async()
 });
 test('generic bank/cash totals are not truncated by the full history endpoint',async()=>{
  const transactions={};for(let i=0;i<10001;i++)transactions['t'+i]={id:'t'+i,type:'income',wallet:'cash',amount:1,date:'2026-12-02'};
- const result=await load('app/api/transactions/route.ts',new Database({transactions})).GET({url:'https://fixture.invalid/api/transactions?limit=-1'});
- assert.equal(result.data.data.reduce((sum,t)=>sum+t.amount,0),10001);
+ const route=load('app/api/transactions/route.ts',new Database({transactions}));let cursor=null,total=0;
+ do { const result=await route.GET({url:'https://fixture.invalid/api/transactions?limit=-1'+(cursor?'&cursor='+encodeURIComponent(cursor):'')});
+ assert.equal(result.status,200);total+=result.data.data.reduce((sum,t)=>sum+t.amount,0);cursor=result.data.nextCursor; } while(cursor);
+ assert.equal(total,10001);
 });
 test('sale rejects invalid destination before reducing the holding',async()=>{
  const db=new Database({portfolio:{stocks:{asset:{id:'asset',symbol:'FIXTURE',lots:1,avgPrice:1}}},transactions:{},walletAccounts:{bank:{id:'bank',type:'bank',openingBalance:0}}});

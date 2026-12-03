@@ -5,7 +5,8 @@ import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
-import { isExpenseForSummary, hasCreditCardPaymentMarker } from '@/lib/transaction-rules'
+import { isExpenseForSummary, hasCreditCardPaymentMarker, isIncomeForWalletBalance } from '@/lib/transaction-rules'
+import { todayDateKey } from '@/lib/date-key'
 import { persistNotificationOnce } from '@/lib/notifications-store'
 import type { BudgetCategory, Transaction } from '@/types'
 import { isValidDateKey, safeNum } from '@/lib/utils'
@@ -79,20 +80,34 @@ export async function GET(request: Request) {
   const type            = searchParams.get('type')
   const wallet          = searchParams.get('wallet')
   const walletAccountId = searchParams.get('walletAccountId')
+  const creditCardId = searchParams.get('creditCardId')
   const tagsParam       = searchParams.getAll('tag')
   const rawLimit        = parseInt(searchParams.get('limit') || '300', 10)
-  const limit           = !Number.isFinite(rawLimit) || rawLimit <= 0
-    ? 10000
-    : Math.min(rawLimit, 1000)
+  const limit = rawLimit === -1 ? 500 : !Number.isFinite(rawLimit) || rawLimit <= 0 ? 300 : Math.min(rawLimit, 500)
 
   try {
     const db   = getAdminDatabase()
     const snap = await db.ref(`users/${userId}/transactions`).get()
-    if (!snap.exists()) return NextResponse.json({ success: true, data: [] })
+    const source = snap.val() || {}
+    const scope = new URLSearchParams(searchParams)
+    scope.delete('cursor')
+    scope.sort()
+    const revision = createHash('sha256').update(JSON.stringify(source)).update(userId).update(scope.toString()).digest('hex')
+    let offset = 0
+    const cursor = searchParams.get('cursor')
+    if (cursor) {
+      try {
+        const [savedRevision, savedOffset] = Buffer.from(cursor, 'base64url').toString().split(':')
+        if (!/^[a-f0-9]{64}$/.test(savedRevision) || !/^\d+$/.test(savedOffset)) throw new Error('cursor')
+        if (savedRevision !== revision) return NextResponse.json({ success: false, error: 'Data berubah; ulangi pembacaan' }, { status: 409 })
+        offset = Number(savedOffset)
+        if (!Number.isSafeInteger(offset)) throw new Error('cursor')
+      } catch { return NextResponse.json({ success: false, error: 'Cursor tidak valid' }, { status: 400 }) }
+    }
+    let list: Transaction[] = Object.entries(source as Record<string, Transaction & { attachmentData?: string }>)
+      .map(([key, tx]) => { const { attachmentData: _data, ...metadata } = tx; return { ...metadata, id: key } })
 
-    let list: Transaction[] = Object.entries(snap.val() as Record<string, Transaction>)
-      .map(([key, tx]) => ({ ...tx, id: tx.id || key }))  // always ensure id is set
-
+    if (creditCardId) list = list.filter(t => t.creditCardId === creditCardId)
     if (month)           list = list.filter((t) => t.date?.startsWith(month))
     if (categoryId)      list = list.filter((t) => t.categoryId === categoryId)
     if (type)            list = list.filter((t) => type === 'expense' ? isExpenseForSummary(t) : t.type === type)
@@ -104,8 +119,30 @@ export async function GET(request: Request) {
       list = list.filter((t) => Array.isArray(t.tags) && tagsParam.some((tag) => t.tags?.includes(tag)))
     }
 
-    list.sort((a, b) => new Date(b.date || b.createdAt || '').getTime() - new Date(a.date || a.createdAt || '').getTime())
-    return NextResponse.json({ success: true, data: rawLimit === -1 ? list : list.slice(0, limit), total: list.length, truncated: rawLimit !== -1 && list.length > limit })
+    list.sort((a, b) => (b.date || b.createdAt || '').localeCompare(a.date || a.createdAt || '') || b.id.localeCompare(a.id))
+    const summaryMonth = month || todayDateKey().slice(0, 7)
+    const monthly = list.filter(t => t.date?.startsWith(summaryMonth))
+    const income = monthly.filter(t => t.type === 'income').reduce((sum, t) => sum + safeNum(t.amount), 0)
+    const expense = monthly.filter(isExpenseForSummary).reduce((sum, t) => sum + safeNum(t.amount), 0)
+    const account = monthly.reduce((sum, t) => {
+      const incoming = isIncomeForWalletBalance(t) || (t.type === 'transfer' && t.toWalletAccountId === walletAccountId && t.walletAccountId !== walletAccountId)
+      if (t.type === 'transfer' && t.walletAccountId === walletAccountId && t.toWalletAccountId === walletAccountId) return sum
+      if (incoming) sum.income += safeNum(t.amount); else sum.expense += safeNum(t.amount)
+      sum.count++
+      return sum
+    }, { income: 0, expense: 0, count: 0 })
+    const data: Transaction[] = []
+    let bytes = 0
+    for (const row of list.slice(offset, offset + limit)) {
+      const size = Buffer.byteLength(JSON.stringify(row))
+      if (size > 2 * 1024 * 1024) return NextResponse.json({ success: false, error: 'Satu transaksi terlalu besar untuk daftar' }, { status: 413 })
+      if (bytes + size > 2 * 1024 * 1024) break
+      data.push(row); bytes += size
+    }
+    const nextOffset = offset + data.length
+    const nextCursor = nextOffset < list.length ? Buffer.from(`${revision}:${nextOffset}`).toString('base64url') : null
+    return NextResponse.json({ success: true, data, total: list.length, truncated: !!nextCursor, nextCursor, revision,
+      summary: { month: summaryMonth, income, expense, balance: income - expense, account } }, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch (err) {
     console.error('[GET /api/transactions]', String(err))
     return NextResponse.json({ success: false, error: `Server error: ${String(err)}` }, { status: 500 })

@@ -42,7 +42,7 @@ function isEntertainment(tx: Transaction): boolean {
 }
 
 export function CreditCardTransactionList({ creditCardId, hidden = false }: Props) {
-  const { data: allTx, loading } = useApiList<Transaction>('/api/transactions', { refreshMs: 15000 })
+  const { data: allTx, loading } = useApiList<Transaction>(`/api/transactions?creditCardId=${encodeURIComponent(creditCardId)}&limit=100`, { refreshMs: 15000 })
 
   const transactions = useMemo(() =>
     allTx

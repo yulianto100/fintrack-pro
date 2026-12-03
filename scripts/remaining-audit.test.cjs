@@ -167,6 +167,37 @@ test('18: a missing stock quote never erases the last known price', async () => 
   await fetchPrices(); assert.equal(saved.FIXTURE.currentPrice, 120); assert.equal(saved.FIXTURE.isStale, true);
 });
 
+test('11–12: revision-bound pages strip struk bytes and retain full account aggregates', async () => {
+  const transactions = {};
+  for (let i = 0; i < 1101; i++) transactions['t' + String(i).padStart(4, '0')] = tx('t' + String(i).padStart(4, '0'), 'income', 1, { wallet: 'bank', walletAccountId: 'bank', attachmentData: 'A'.repeat(1000) });
+  const db = new Database({ transactions, walletAccounts: { bank: { id: 'bank', type: 'bank', openingBalance: 10 } } });
+  const handler = route('app/api/transactions/route.ts', db); const rows = []; let cursor = null, summary;
+  do {
+    const response = await handler.GET({ url: 'https://fixture.invalid/api/transactions?limit=-1&walletAccountId=bank' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '') });
+    assert.equal(response.status, 200); assert.ok(response.data.data.length <= 500);
+    for (const row of response.data.data) assert.equal(row.attachmentData, undefined);
+    rows.push(...response.data.data); cursor = response.data.nextCursor; summary = response.data.summary;
+  } while (cursor);
+  assert.equal(rows.length, 1101); assert.equal(new Set(rows.map(row => row.id)).size, 1101);
+  assert.equal(summary.income, 1101); assert.equal(summary.account.income, 1101);
+  const first = await handler.GET({ url: 'https://fixture.invalid/api/transactions?limit=1' });
+  db.put(p('transactions/new'), tx('new', 'income', 9));
+  const stale = await handler.GET({ url: 'https://fixture.invalid/api/transactions?limit=1&cursor=' + encodeURIComponent(first.data.nextCursor) });
+  assert.equal(stale.status, 409);
+});
+
+test('11: full-history client follows pages and never publishes a partial changed revision', async () => {
+  let attempts = 0;
+  const { apiFetch } = declarations('hooks/useApiData.ts', ['apiFetch'], {
+    URL, fetch: async url => { attempts++; const parsed = new URL(url, 'https://fixture.invalid');
+      if (attempts === 2) return { ok: false, status: 409 };
+      return { ok: true, json: async () => parsed.searchParams.has('cursor') ? { data: [{ id: 'b' }], nextCursor: null } : { data: [{ id: 'a' }], nextCursor: 'cursor' } };
+    },
+  });
+  const result = await apiFetch('/api/transactions?limit=-1');
+  assert.deepEqual(JSON.parse(JSON.stringify(result)).map(row => row.id), ['a', 'b']); assert.equal(attempts, 4);
+});
+
 test('6: transaction editor sends explicit null for cleared wallet IDs', async () => {
   let sent;
   const save = callback('components/transactions/TransactionModal.tsx', 'handleSave', {

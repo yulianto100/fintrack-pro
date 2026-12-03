@@ -2,11 +2,29 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 
-async function apiFetch<T>(url: string): Promise<T> {
-  const res = await fetch(url, { cache: 'no-store' })
-  if (!res.ok) throw new Error(`HTTP ${res.status}: ${url}`)
-  const json = await res.json()
-  return json.data as T
+async function apiFetch<T>(url: string, active: () => boolean = () => true): Promise<T> {
+  const parsed = new URL(url, 'https://local.invalid')
+  const completeHistory = parsed.pathname === '/api/transactions' && parsed.searchParams.get('limit') === '-1'
+  // shortcut: compatibility analytics keep full client history; migrate to indexed aggregates before large-history rollout.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const rows: unknown[] = []
+    let next = url
+    for (;;) {
+      if (!active()) throw new Error('Request tidak lagi aktif')
+      const res = await fetch(next, { cache: 'no-store' })
+      if (completeHistory && res.status === 409 && attempt === 0) break
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${url}`)
+      const json = await res.json()
+      if (parsed.searchParams.get('view') === 'summary') return json.summary as T
+      if (!completeHistory) return json.data as T
+      rows.push(...json.data)
+      if (!json.nextCursor) return rows as T
+      const page = new URL(url, 'https://local.invalid')
+      page.searchParams.set('cursor', json.nextCursor)
+      next = page.pathname + page.search
+    }
+  }
+  throw new Error('Data berubah berulang; ulangi pembacaan')
 }
 
 export function useApiData<T>(
@@ -30,7 +48,7 @@ export function useApiData<T>(
     if (!currentUrl) return
     const current = () => mountedRef.current && sequence === requestSequence.current && currentUrl === urlRef.current
     try {
-      const result = await apiFetch<T>(currentUrl)
+      const result = await apiFetch<T>(currentUrl, current)
       if (current()) { setData(result); setError(null) }
     } catch (err) {
       if (current()) setError(String(err))

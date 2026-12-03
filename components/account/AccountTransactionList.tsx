@@ -123,7 +123,7 @@ function getSignedAmount(tx: Transaction, tone: TransactionTone, hidden: boolean
 }
 
 export function AccountTransactionList({ accountId, accountType, hidden = false, limit = 30 }: Props) {
-  const { data: allTx, loading } = useApiList<Transaction>('/api/transactions', { refreshMs: 15000 })
+  const { data: allTx, loading } = useApiList<Transaction>(`/api/transactions?walletAccountId=${encodeURIComponent(accountId)}&limit=${limit}`, { refreshMs: 15000 })
 
   const transactions = useMemo(() =>
     allTx
