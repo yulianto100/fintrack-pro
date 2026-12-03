@@ -16,6 +16,21 @@ const route = (file, db, globals = {}, extra = {}) => load(file, db, { '@/lib/fi
 const tx = (id, type, amount, extra = {}) => ({ id, userId, type, amount, wallet: 'cash', date: '2026-12-03', categoryId: 'food', ...extra });
 function walletFixture() { return new Database({ locks: {}, transactions: { fund: tx('fund', 'income', 100), old: tx('old', 'income', 20, { wallet: 'bank', walletAccountId: 'bank' }) }, walletAccounts: { bank: { id: 'bank', type: 'bank', openingBalance: 0, balance: 20 }, second: { id: 'second', type: 'bank', openingBalance: 0, balance: 0 } } }); }
 
+for (const scope of ['stocks', 'gold', 'deposits', 'sbn', 'reksadana']) test(`7: ${scope} generic edit and delete respect active ledger lock`, async () => {
+  const db = new Database({ portfolio: { [scope]: { asset: { id: 'asset', notes: 'keep' } } } });
+  const { acquireFinancialLocks } = load('lib/financial-lock.ts', db);
+  const release = await acquireFinancialLocks(db, userId, ['ledger']);
+  const handler = route(`app/api/portfolio/${scope}/route.ts`, db);
+  assert.equal((await handler.PATCH(request({ id: 'asset', notes: 'new' }))).status, 409);
+  assert.equal((await handler.DELETE({ ...request({}), url: 'https://fixture.invalid/api?id=asset' })).status, 409);
+  assert.equal(db.get(p(`portfolio/${scope}/asset/notes`)), 'keep');
+  await release();
+  assert.equal((await handler.PATCH(request({ id: 'asset', notes: 'new' }))).status, 200);
+  assert.equal(db.get(p(`portfolio/${scope}/asset/notes`)), 'new');
+  assert.equal((await handler.DELETE({ ...request({}), url: 'https://fixture.invalid/api?id=asset' })).status, 200);
+  assert.equal(db.get(p(`portfolio/${scope}/asset`)), undefined);
+});
+
 test('6: transaction editor sends explicit null for cleared wallet IDs', async () => {
   let sent;
   const save = callback('components/transactions/TransactionModal.tsx', 'handleSave', {

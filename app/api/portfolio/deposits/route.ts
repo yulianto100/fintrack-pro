@@ -5,6 +5,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { isDatabaseKey } from '@/lib/firebase-key'
+import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calculateDepositMaturity, isValidDateKey } from '@/lib/utils'
 import { checkDepositNominal, checkDepositRate, checkDepositTenor } from '@/lib/deposit-rules'
 import type { Deposit } from '@/types'
@@ -137,6 +138,10 @@ export async function PATCH(request: Request) {
       updates.startDate = startDate
     }
 
+    const db = getAdminDatabase()
+    const release = updates.status === 'matured' ? null : await acquireFinancialLocks(db, userId, ['ledger'])
+    if (updates.status !== 'matured' && !release) return NextResponse.json({ success: false, error: 'Investasi sedang diproses' }, { status: 409 })
+    try {
     // Recalculate derived fields whenever any financial input changes
     const hasFinancialChange =
       parsedNominal !== undefined ||
@@ -173,10 +178,13 @@ export async function PATCH(request: Request) {
         throw payoutErr
       }
     } else {
-      await getAdminDatabase().ref(`users/${userId}/portfolio/deposits/${id}`).update(updates)
+      const ref = db.ref(`users/${userId}/portfolio/deposits/${id}`)
+      if (!(await ref.get()).exists()) return NextResponse.json({ success: false, error: 'Deposito tidak ditemukan' }, { status: 404 })
+      await ref.update(updates)
     }
 
     return NextResponse.json({ success: true })
+    } finally { if (release) await release().catch(() => {}) }
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
   }
@@ -188,8 +196,13 @@ export async function DELETE(request: Request) {
   try {
     const id = new URL(request.url).searchParams.get('id')
     if (!isDatabaseKey(id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
-    await getAdminDatabase().ref(`users/${userId}/portfolio/deposits/${id}`).remove()
-    return NextResponse.json({ success: true })
+    const db = getAdminDatabase()
+    const release = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!release) return NextResponse.json({ success: false, error: 'Investasi sedang diproses' }, { status: 409 })
+    try {
+      await db.ref(`users/${userId}/portfolio/deposits/${id}`).remove()
+      return NextResponse.json({ success: true })
+    } finally { await release().catch(() => {}) }
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
   }

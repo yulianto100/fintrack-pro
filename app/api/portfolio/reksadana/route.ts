@@ -4,6 +4,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { isDatabaseKey } from '@/lib/firebase-key'
+import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { ReksadanaHolding, Transaction } from '@/types'
 import { todayDateKey } from '@/lib/date-key'
 import { purchaseInvestment } from '@/lib/investment-purchase'
@@ -106,8 +107,15 @@ export async function PATCH(request: Request) {
       }
     }
 
-    await getAdminDatabase().ref(`users/${userId}/portfolio/reksadana/${id}`).update({ ...updates, updatedAt: new Date().toISOString() })
-    return NextResponse.json({ success: true })
+    const db = getAdminDatabase()
+    const release = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!release) return NextResponse.json({ success: false, error: 'Investasi sedang diproses' }, { status: 409 })
+    try {
+      const ref = db.ref(`users/${userId}/portfolio/reksadana/${id}`)
+      if (!(await ref.get()).exists()) return NextResponse.json({ success: false, error: 'Holding tidak ditemukan' }, { status: 404 })
+      await ref.update({ ...updates, updatedAt: new Date().toISOString() })
+      return NextResponse.json({ success: true })
+    } finally { await release().catch(() => {}) }
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
   }
@@ -121,8 +129,13 @@ export async function DELETE(request: Request) {
     const id = url.searchParams.get('id')
     if (!isDatabaseKey(id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
 
-    await getAdminDatabase().ref(`users/${userId}/portfolio/reksadana/${id}`).remove()
-    return NextResponse.json({ success: true })
+    const db = getAdminDatabase()
+    const release = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!release) return NextResponse.json({ success: false, error: 'Investasi sedang diproses' }, { status: 409 })
+    try {
+      await db.ref(`users/${userId}/portfolio/reksadana/${id}`).remove()
+      return NextResponse.json({ success: true })
+    } finally { await release().catch(() => {}) }
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
   }

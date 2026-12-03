@@ -209,8 +209,13 @@ export async function PATCH(request: Request) {
     if (typeof body.source === 'string') allowed.source = body.source
     if (Object.keys(allowed).length === 0)
       return NextResponse.json({ success: false, error: 'Tidak ada perubahan valid' }, { status: 400 })
-    await holdRef.update({ ...allowed, updatedAt: new Date().toISOString() })
-    return NextResponse.json({ success: true })
+    const release = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!release) return NextResponse.json({ success: false, error: 'Investasi sedang diproses' }, { status: 409 })
+    try {
+      if (!(await holdRef.get()).exists()) return NextResponse.json({ success: false, error: 'Holding tidak ditemukan' }, { status: 404 })
+      await holdRef.update({ ...allowed, updatedAt: new Date().toISOString() })
+      return NextResponse.json({ success: true })
+    } finally { await release().catch(() => {}) }
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
   }
@@ -222,8 +227,13 @@ export async function DELETE(request: Request) {
   try {
     const id = new URL(request.url).searchParams.get('id')
     if (!isDatabaseKey(id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
-    await getAdminDatabase().ref(`users/${userId}/portfolio/gold/${id}`).remove()
-    return NextResponse.json({ success: true })
+    const db = getAdminDatabase()
+    const release = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!release) return NextResponse.json({ success: false, error: 'Investasi sedang diproses' }, { status: 409 })
+    try {
+      await db.ref(`users/${userId}/portfolio/gold/${id}`).remove()
+      return NextResponse.json({ success: true })
+    } finally { await release().catch(() => {}) }
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
   }

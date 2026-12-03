@@ -5,6 +5,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
 import { isDatabaseKey } from '@/lib/firebase-key'
+import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calcSBN } from '@/lib/investment-calculator'
 import { addMonthsToDateKey, isValidDateKey } from '@/lib/utils'
 import type { SBNHolding } from '@/types'
@@ -107,6 +108,10 @@ export async function PATCH(request: Request) {
     const updates: Record<string, unknown> = {}
     for (const key of ALLOWED) if (body[key] !== undefined) updates[key] = body[key]
 
+    const db = getAdminDatabase()
+    const release = updates.status === 'matured' ? null : await acquireFinancialLocks(db, userId, ['ledger'])
+    if (updates.status !== 'matured' && !release) return NextResponse.json({ success: false, error: 'Investasi sedang diproses' }, { status: 409 })
+    try {
     // Recompute derived fields whenever a financial input changes, so
     // netReturn/totalFinal/maturityDate never drift from nominal/rate/tenor.
     const touchesFinancials = ['nominal', 'annualRate', 'taxRate', 'tenorMonths', 'startDate']
@@ -142,10 +147,13 @@ export async function PATCH(request: Request) {
         throw payoutErr
       }
     } else {
-      await getAdminDatabase().ref(`users/${userId}/portfolio/sbn/${id}`).update(updates)
+      const ref = db.ref(`users/${userId}/portfolio/sbn/${id}`)
+      if (!(await ref.get()).exists()) return NextResponse.json({ success: false, error: 'SBN tidak ditemukan' }, { status: 404 })
+      await ref.update(updates)
     }
 
     return NextResponse.json({ success: true })
+    } finally { if (release) await release().catch(() => {}) }
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
   }
@@ -157,8 +165,13 @@ export async function DELETE(request: Request) {
   try {
     const id = new URL(request.url).searchParams.get('id')
     if (!isDatabaseKey(id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
-    await getAdminDatabase().ref(`users/${userId}/portfolio/sbn/${id}`).remove()
-    return NextResponse.json({ success: true })
+    const db = getAdminDatabase()
+    const release = await acquireFinancialLocks(db, userId, ['ledger'])
+    if (!release) return NextResponse.json({ success: false, error: 'Investasi sedang diproses' }, { status: 409 })
+    try {
+      await db.ref(`users/${userId}/portfolio/sbn/${id}`).remove()
+      return NextResponse.json({ success: true })
+    } finally { await release().catch(() => {}) }
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })
   }
