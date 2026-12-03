@@ -81,14 +81,15 @@ export const authOptions: NextAuthOptions = {
       },
       async authorize(creds, req) {
         if (typeof creds?.identifier !== 'string' || typeof creds?.password !== 'string' || !creds.identifier || !creds.password || creds.identifier.length > 254) return null
-        const identity = creds.identifier.trim().toLowerCase()
+        const identifier = creds.identifier.trim()
+        const isEmail = identifier.includes('@')
+        if (!isEmail && !/^[a-zA-Z0-9_]{3,20}$/.test(identifier)) throw new Error('Email/username atau password salah')
+        const identity = identifier.toLowerCase()
         const ip = requestIp(req?.headers || {})
         if (!await consumeRateLimit('login-ip', ip, 50) || !await consumeRateLimit('login-account', identity, 10))
           throw new Error('Terlalu banyak percobaan login. Coba lagi dalam 15 menit.')
 
-        const db         = getAdminDatabase()
-        const identifier = creds.identifier.trim()
-        const isEmail    = identifier.includes('@')
+        const db = getAdminDatabase()
 
         let uid: string | null = null
 
