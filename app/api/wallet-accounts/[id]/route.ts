@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { isDatabaseKey } from '@/lib/firebase-key'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calculateWalletBalance } from '@/lib/wallet-balance'
 import type { Transaction, WalletType } from '@/types'
@@ -25,6 +26,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
   try {
     const { id } = await params
+    if (!isDatabaseKey(id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
     const body   = await request.json()
     const { name, balance } = body
 
@@ -77,6 +79,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
 
   try {
     const { id } = await params
+    if (!isDatabaseKey(id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
     const db     = getAdminDatabase()
     const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
     if (!releaseLock) return NextResponse.json({ success: false, error: 'Akun sedang diproses' }, { status: 409 })

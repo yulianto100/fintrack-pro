@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { isDatabaseKey } from '@/lib/firebase-key'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
 import type { Transaction, WalletType } from '@/types'
@@ -43,6 +44,9 @@ export async function POST(request: Request) {
       description,
     } = body
 
+    if (!isDatabaseKey(toUserId) || !isDatabaseKey(toWalletAccountId) ||
+        (fromWalletAccountId != null && fromWalletAccountId !== '' && !isDatabaseKey(fromWalletAccountId)))
+      return NextResponse.json({ success: false, error: 'ID tujuan atau sumber tidak valid' }, { status: 400 })
     if (description !== undefined && (typeof description !== 'string' || description.length > 2000))
       return NextResponse.json({ success: false, error: 'Deskripsi harus teks maksimal 2000 karakter' }, { status: 400 })
     if (!amount || Number(amount) <= 0)

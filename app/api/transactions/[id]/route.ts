@@ -7,6 +7,7 @@ import { availableBalanceForEdit, inferOpeningBalance } from '@/lib/wallet-balan
 import type { Transaction, WalletType } from '@/types'
 import { isValidDateKey, safeNum } from '@/lib/utils'
 import { isDomainTransaction } from '@/lib/transaction-rules'
+import { isDatabaseKey } from '@/lib/firebase-key'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -31,9 +32,12 @@ async function deleteTransactionAttachment(userId: string, transactionId: string
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+  if (!isDatabaseKey((await params).id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
 
   try {
     const body = await request.json()
+    if ([body.walletAccountId, body.toWalletAccountId, body.creditCardId, body.categoryId].some((id) => id != null && id !== '' && !isDatabaseKey(id)))
+      return NextResponse.json({ success: false, error: 'ID relasi tidak valid' }, { status: 400 })
     const db   = getAdminDatabase()
     const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
     if (!releaseLock)
@@ -296,6 +300,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+  if (!isDatabaseKey((await params).id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
 
   try {
     const db  = getAdminDatabase()

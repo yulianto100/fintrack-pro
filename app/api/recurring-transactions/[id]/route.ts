@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { isDatabaseKey } from '@/lib/firebase-key'
 import type { RecurringFrequency } from '@/types'
 import { isValidDateKey } from '@/lib/utils'
 
@@ -12,9 +13,12 @@ const TYPES = new Set(['income', 'expense'])
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+  if (!isDatabaseKey((await params).id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
 
   try {
     const body = await req.json()
+    if ([body.walletAccountId, body.categoryId].some((id) => id != null && id !== '' && !isDatabaseKey(id)))
+      return NextResponse.json({ success: false, error: 'ID relasi tidak valid' }, { status: 400 })
     const db = getAdminDatabase()
     const ref = db.ref(`users/${session.user.id}/recurringTransactions/${(await params).id}`)
     const snap = await ref.get()
@@ -66,6 +70,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 export async function DELETE(_: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+  if (!isDatabaseKey((await params).id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
 
   try {
     const db = getAdminDatabase()

@@ -9,6 +9,7 @@ import { isExpenseForSummary } from '@/lib/transaction-rules'
 import { persistNotificationOnce } from '@/lib/notifications-store'
 import type { BudgetCategory, Transaction } from '@/types'
 import { isValidDateKey, safeNum } from '@/lib/utils'
+import { isDatabaseKey } from '@/lib/firebase-key'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -122,6 +123,9 @@ export async function POST(request: Request) {
       type, amount, categoryId, description, date, wallet, toWallet,
       walletAccountId, toWalletAccountId, tags,
     } = body
+
+    if ([walletAccountId, toWalletAccountId, body.creditCardId, categoryId].some((id) => id != null && id !== '' && !isDatabaseKey(id)))
+      return NextResponse.json({ success: false, error: 'ID relasi tidak valid' }, { status: 400 })
 
     const paymentMethod = body.paymentMethod === 'credit_card' ? 'credit_card' : 'wallet'
     const isCreditCardExpense = type === 'expense' && paymentMethod === 'credit_card'

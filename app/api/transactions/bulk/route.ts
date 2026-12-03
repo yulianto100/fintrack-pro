@@ -6,6 +6,7 @@ import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { Transaction } from '@/types'
 import { safeNum } from '@/lib/utils'
 import { isDomainTransaction } from '@/lib/transaction-rules'
+import { isDatabaseKey } from '@/lib/firebase-key'
 
 export const runtime = 'nodejs'
 
@@ -21,8 +22,7 @@ async function getUserId(): Promise<string | null> {
 }
 
 function getIds(value: unknown): string[] {
-  if (!Array.isArray(value)) return []
-  return value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+  return Array.isArray(value) && value.every(isDatabaseKey) ? value : []
 }
 
 export async function DELETE(request: Request) {
@@ -114,7 +114,7 @@ export async function PATCH(request: Request) {
     const ids = getIds(payload.ids)
     const categoryId = typeof payload.categoryId === 'string' ? payload.categoryId : null
 
-    if (ids.length === 0 || !categoryId) {
+    if (ids.length === 0 || !isDatabaseKey(categoryId)) {
       return NextResponse.json({ success: false, error: 'Transaksi dan kategori wajib dipilih' }, { status: 400 })
     }
 

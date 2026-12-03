@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { isDatabaseKey } from '@/lib/firebase-key'
 import type { ReksadanaHolding, Transaction } from '@/types'
 import { todayDateKey } from '@/lib/date-key'
 import { purchaseInvestment } from '@/lib/investment-purchase'
@@ -34,6 +35,8 @@ export async function POST(request: Request) {
   try {
     const body = await request.json()
     const { productName, manager, type, unit, buyNAV, currentNAV, buyDate, notes, requestId } = body
+    if (body.funding?.walletAccountId != null && body.funding.walletAccountId !== '' && !isDatabaseKey(body.funding.walletAccountId))
+      return NextResponse.json({ success: false, error: 'ID akun tidak valid' }, { status: 400 })
     if (!productName || !unit || !buyNAV || !currentNAV)
       return NextResponse.json({ success: false, error: 'productName, unit, buyNAV, currentNAV wajib diisi' }, { status: 400 })
     // NaN guard — non-numeric strings pass the truthiness check above.
@@ -87,7 +90,7 @@ export async function PATCH(request: Request) {
   try {
     const body = await request.json() as Record<string, unknown>
     const id = typeof body.id === 'string' ? body.id : ''
-    if (!id) return NextResponse.json({ success: false, error: 'id wajib diisi' }, { status: 400 })
+    if (!isDatabaseKey(id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
 
     // Whitelist mutable fields — unknown keys are dropped, numerics validated.
     const updates: Record<string, unknown> = {}
@@ -116,7 +119,7 @@ export async function DELETE(request: Request) {
   try {
     const url = new URL(request.url)
     const id = url.searchParams.get('id')
-    if (!id) return NextResponse.json({ success: false, error: 'id wajib diisi' }, { status: 400 })
+    if (!isDatabaseKey(id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
 
     await getAdminDatabase().ref(`users/${userId}/portfolio/reksadana/${id}`).remove()
     return NextResponse.json({ success: true })

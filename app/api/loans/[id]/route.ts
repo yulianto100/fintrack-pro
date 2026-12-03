@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { isDatabaseKey } from '@/lib/firebase-key'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calculateWalletBalance, inferOpeningBalance } from '@/lib/wallet-balance'
 import { recalcLoanAfterEdit, collectLoanTransactionIds } from '@/lib/loan-rules'
@@ -21,6 +22,7 @@ async function getUserId(): Promise<string | null> {
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+  if (!isDatabaseKey((await params).id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
 
   try {
     const body = await request.json()
@@ -141,6 +143,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+  if (!isDatabaseKey((await params).id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
 
   try {
     const db = getAdminDatabase()

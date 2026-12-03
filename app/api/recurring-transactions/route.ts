@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { isDatabaseKey } from '@/lib/firebase-key'
 import type { RecurringTransaction, RecurringFrequency } from '@/types'
 import { todayDateKey, advanceDateKey } from '@/lib/date-key'
 
@@ -43,6 +44,8 @@ export async function POST(req: Request) {
   try {
     const body = await req.json()
     const { type, amount, categoryId, categoryName, categoryIcon, wallet, walletAccountId, description, frequency, requestId } = body
+    if (!isDatabaseKey(categoryId) || (walletAccountId != null && walletAccountId !== '' && !isDatabaseKey(walletAccountId)))
+      return NextResponse.json({ success: false, error: 'ID relasi tidak valid' }, { status: 400 })
 
     if (!type || amount === undefined || !categoryId || !wallet || !description || !frequency) {
       return NextResponse.json({ success: false, error: 'Missing required fields' }, { status: 400 })

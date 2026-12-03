@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { isDatabaseKey } from '@/lib/firebase-key'
 import { calculateDepositMaturity, isValidDateKey } from '@/lib/utils'
 import { checkDepositNominal, checkDepositRate, checkDepositTenor } from '@/lib/deposit-rules'
 import type { Deposit } from '@/types'
@@ -41,6 +42,8 @@ export async function POST(request: Request) {
     const body = await request.json()
     const { bankName, nominal, interestRate, tenorMonths, startDate, notes,
             targetWallet, targetWalletAccountId, targetWalletAccountName, requestId } = body
+    if ([targetWalletAccountId, body.funding?.walletAccountId].some((id) => id != null && id !== '' && !isDatabaseKey(id)))
+      return NextResponse.json({ success: false, error: 'ID akun tidak valid' }, { status: 400 })
     const missing = (v: unknown) => v === undefined || v === null || v === ''
     if (missing(bankName) || missing(nominal) || missing(interestRate) || missing(tenorMonths) || missing(startDate))
       return NextResponse.json({ success: false, error: 'Semua field wajib diisi' }, { status: 400 })
@@ -100,7 +103,7 @@ export async function PATCH(request: Request) {
   try {
     const body = await request.json()
     const id = typeof body.id === 'string' ? body.id : ''
-    if (!id) return NextResponse.json({ success: false, error: 'id wajib diisi' }, { status: 400 })
+    if (!isDatabaseKey(id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
     const { nominal, interestRate, tenorMonths, startDate } = body
 
     // Whitelist mutable fields — never spread unknown keys into the holding.
@@ -184,7 +187,7 @@ export async function DELETE(request: Request) {
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
   try {
     const id = new URL(request.url).searchParams.get('id')
-    if (!id) return NextResponse.json({ success: false, error: 'id wajib diisi' }, { status: 400 })
+    if (!isDatabaseKey(id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
     await getAdminDatabase().ref(`users/${userId}/portfolio/deposits/${id}`).remove()
     return NextResponse.json({ success: true })
   } catch (err) {

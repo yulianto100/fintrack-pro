@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { isDatabaseKey } from '@/lib/firebase-key'
 import { calcSBN } from '@/lib/investment-calculator'
 import { addMonthsToDateKey, isValidDateKey } from '@/lib/utils'
 import type { SBNHolding } from '@/types'
@@ -35,6 +36,8 @@ export async function POST(request: Request) {
   try {
     const body = await request.json()
     const { seri, type, nominal, annualRate, taxRate, tenorMonths, startDate, notes, requestId } = body
+    if (body.funding?.walletAccountId != null && body.funding.walletAccountId !== '' && !isDatabaseKey(body.funding.walletAccountId))
+      return NextResponse.json({ success: false, error: 'ID akun tidak valid' }, { status: 400 })
     if (!seri || !nominal || !annualRate || !tenorMonths || !startDate)
       return NextResponse.json({ success: false, error: 'Semua field wajib diisi' }, { status: 400 })
 
@@ -95,7 +98,7 @@ export async function PATCH(request: Request) {
   try {
     const body = await request.json() as Record<string, unknown>
     const id = typeof body.id === 'string' ? body.id : ''
-    if (!id) return NextResponse.json({ success: false, error: 'id wajib diisi' }, { status: 400 })
+    if (!isDatabaseKey(id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
     if (body.status !== undefined && body.status !== 'active' && body.status !== 'matured')
       return NextResponse.json({ success: false, error: 'Status tidak valid' }, { status: 400 })
 
@@ -153,7 +156,7 @@ export async function DELETE(request: Request) {
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
   try {
     const id = new URL(request.url).searchParams.get('id')
-    if (!id) return NextResponse.json({ success: false, error: 'id wajib diisi' }, { status: 400 })
+    if (!isDatabaseKey(id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
     await getAdminDatabase().ref(`users/${userId}/portfolio/sbn/${id}`).remove()
     return NextResponse.json({ success: true })
   } catch (err) {

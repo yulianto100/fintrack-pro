@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { isDatabaseKey } from '@/lib/firebase-key'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { Loan, LoanPayment, Transaction, WalletAccount, WalletType } from '@/types'
 import { todayDateKey } from '@/lib/date-key'
@@ -30,6 +31,7 @@ function getStatus(remainingAmount: number, dueDate?: string): Loan['status'] {
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+  if (!isDatabaseKey((await params).id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
 
   try {
     const db = getAdminDatabase()
@@ -48,6 +50,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+  if (!isDatabaseKey((await params).id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
 
   try {
     const body = await request.json()
@@ -55,6 +58,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const paymentDate = body.paymentDate || todayIso()
     const wallet = body.wallet || 'cash'
     const walletAccountId = body.walletAccountId || ''
+    if (body.walletAccountId != null && body.walletAccountId !== '' && !isDatabaseKey(body.walletAccountId))
+      return NextResponse.json({ success: false, error: 'ID akun tidak valid' }, { status: 400 })
     const requestId = body.requestId
 
     // Idempotency: one requestId per payment intent — a timeout retry with

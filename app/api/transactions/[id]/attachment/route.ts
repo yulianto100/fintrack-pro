@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase, getAdminStorageBucket } from '@/lib/firebase-admin'
+import { isDatabaseKey } from '@/lib/firebase-key'
 
 export const runtime = 'nodejs'
 
@@ -85,7 +86,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
 
   const txId = (await params).id
-  if (!txId) return NextResponse.json({ success: false, error: 'Transaction id required' }, { status: 400 })
+  if (!isDatabaseKey(txId)) return NextResponse.json({ success: false, error: 'ID transaksi tidak valid' }, { status: 400 })
 
   try {
     const db = getAdminDatabase()
@@ -200,6 +201,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+  if (!isDatabaseKey((await params).id)) return NextResponse.json({ success: false, error: 'ID transaksi tidak valid' }, { status: 400 })
 
   try {
     const db = getAdminDatabase()
@@ -236,6 +238,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+  if (!isDatabaseKey((await params).id)) return NextResponse.json({ success: false, error: 'ID transaksi tidak valid' }, { status: 400 })
 
   try {
     const db = getAdminDatabase()

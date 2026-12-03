@@ -8,6 +8,7 @@ import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balan
 import type { CreditCard, Transaction, WalletType } from '@/types'
 import { isValidDateKey, safeNum } from '@/lib/utils'
 import { todayDateKey } from '@/lib/date-key'
+import { isDatabaseKey } from '@/lib/firebase-key'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -27,10 +28,13 @@ export async function POST(
   const userId = await getUserId()
   if (!userId)
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+  if (!isDatabaseKey((await params).id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
 
   try {
     const body = await req.json()
     const { walletType, walletAccountId, amount, date, notes, requestId } = body
+    if (walletAccountId != null && walletAccountId !== '' && !isDatabaseKey(walletAccountId))
+      return NextResponse.json({ success: false, error: 'ID akun tidak valid' }, { status: 400 })
 
     // Idempotency: the client sends one requestId per payment intent — a
     // timeout retry with the same id must not charge the card twice.

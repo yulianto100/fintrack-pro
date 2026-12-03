@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { isDatabaseKey } from '@/lib/firebase-key'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
 import { advanceDateKey } from '@/lib/date-key'
@@ -35,9 +36,12 @@ function walletField(value: unknown): WalletType | null {
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const userId = await getUserId()
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+  if (!isDatabaseKey((await params).id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
 
   try {
     const body = asRecord(await request.json().catch(() => ({})))
+    if (body.walletAccountId != null && body.walletAccountId !== '' && !isDatabaseKey(body.walletAccountId))
+      return NextResponse.json({ success: false, error: 'ID akun tidak valid' }, { status: 400 })
     const wallet = walletField(body.wallet)
     if (!wallet)
       return NextResponse.json({ success: false, error: 'Wallet tidak valid' }, { status: 400 })

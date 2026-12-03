@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { isDatabaseKey } from '@/lib/firebase-key'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calcGoldSellProfit } from '@/lib/investment-calculator'
 import { creditInvestmentSale } from '@/lib/notifications'
@@ -37,6 +38,8 @@ export async function POST(request: Request) {
   try {
     const body = await request.json()
     const { grams, source, goldType, buyPrice, buyDate, notes, requestId } = body
+    if (body.funding?.walletAccountId != null && body.funding.walletAccountId !== '' && !isDatabaseKey(body.funding.walletAccountId))
+      return NextResponse.json({ success: false, error: 'ID akun tidak valid' }, { status: 400 })
 
     const parsedGrams = parseFloat(grams)
     // NaN guard — NaN <= 0 is false, so 'abc' would slip through.
@@ -96,7 +99,9 @@ export async function PATCH(request: Request) {
   try {
     const body = await request.json()
     const { id, action } = body
-    if (!id) return NextResponse.json({ success: false, error: 'id wajib diisi' }, { status: 400 })
+    if (!isDatabaseKey(id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
+    if (action === 'sell' && body.targetWalletAccountId != null && body.targetWalletAccountId !== '' && !isDatabaseKey(body.targetWalletAccountId))
+      return NextResponse.json({ success: false, error: 'ID akun tidak valid' }, { status: 400 })
 
     const db      = getAdminDatabase()
     const holdRef = db.ref(`users/${userId}/portfolio/gold/${id}`)
@@ -216,7 +221,7 @@ export async function DELETE(request: Request) {
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
   try {
     const id = new URL(request.url).searchParams.get('id')
-    if (!id) return NextResponse.json({ success: false, error: 'id wajib diisi' }, { status: 400 })
+    if (!isDatabaseKey(id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
     await getAdminDatabase().ref(`users/${userId}/portfolio/gold/${id}`).remove()
     return NextResponse.json({ success: true })
   } catch (err) {

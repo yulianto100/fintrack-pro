@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { isDatabaseKey } from '@/lib/firebase-key'
 import { isExpenseForSummary } from '@/lib/transaction-rules'
 import type { BudgetCategory, BudgetStatus, Transaction } from '@/types'
 
@@ -74,7 +75,7 @@ export async function POST(request: Request) {
     // `!limitAmount` passed the string '0' (truthy) — validate numerically.
     const limitAmount = Number(body.limitAmount)
 
-    if (typeof categoryId !== 'string' || !categoryId) return NextResponse.json({ success: false, error: 'Kategori wajib dipilih' }, { status: 400 })
+    if (!isDatabaseKey(categoryId)) return NextResponse.json({ success: false, error: 'Kategori wajib dipilih' }, { status: 400 })
     if (typeof month !== 'string' || !/^\d{4}-\d{2}$/.test(month)) return NextResponse.json({ success: false, error: 'Bulan tidak valid' }, { status: 400 })
     if (!Number.isFinite(limitAmount) || limitAmount <= 0)
       return NextResponse.json({ success: false, error: 'Limit budget tidak valid' }, { status: 400 })
@@ -118,7 +119,7 @@ export async function DELETE(request: Request) {
   if (!userId) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
 
   const id = new URL(request.url).searchParams.get('id')
-  if (!id) return NextResponse.json({ success: false, error: 'id required' }, { status: 400 })
+  if (!isDatabaseKey(id)) return NextResponse.json({ success: false, error: 'ID tidak valid' }, { status: 400 })
 
   try {
     const db = getAdminDatabase()

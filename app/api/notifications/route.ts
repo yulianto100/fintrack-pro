@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { getAdminDatabase } from '@/lib/firebase-admin'
+import { isDatabaseKey } from '@/lib/firebase-key'
 import type { Notification } from '@/types'
 
 export const runtime = 'nodejs'
@@ -45,6 +46,9 @@ export async function PATCH(request: Request) {
 
   try {
     const body = await request.json() as unknown
+    if (typeof body === 'object' && body !== null && 'ids' in body &&
+        (!Array.isArray(body.ids) || !body.ids.every(isDatabaseKey)))
+      return NextResponse.json({ success: false, error: 'ID notifikasi tidak valid' }, { status: 400 })
     const db = getAdminDatabase()
     const ref = db.ref(`users/${userId}/notifications`)
     const updates: Record<string, boolean> = {}
