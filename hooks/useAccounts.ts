@@ -16,6 +16,7 @@ export function useAccounts() {
   const {
     data: wallets,
     loading: walletsLoading,
+    error: walletsError,
     refetch: refetchWallets,
   } = useApiList<WalletAccount>('/api/wallet-accounts', {
     refreshMs: 10_000,
@@ -166,6 +167,7 @@ export function useAccounts() {
     accounts,
     wallets,
     cards,
+    walletsError,
     loading,
     refetch,
     summary,

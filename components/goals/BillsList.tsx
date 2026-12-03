@@ -9,6 +9,7 @@ import { EmptyHint } from '@/components/shared/EmptyHint'
 import { formatCurrency } from '@/lib/utils'
 import type { Bill, BillRecurring, Category, WalletAccount, WalletType } from '@/types'
 import { todayDateKey } from '@/lib/date-key'
+import { getBillOutlook } from '@/lib/bill-outlook'
 
 interface Props {
   categories: Category[]
@@ -84,7 +85,8 @@ function statusBadge(bill: Bill): { label: string; bg: string; color: string } {
 }
 
 export function BillsList({ categories, hidden = false, openAdd, onOpenAdd, onCloseAdd }: Props) {
-  const { data: bills, refetch } = useApiList<Bill>('/api/bills', { refreshMs: 30000 })
+  const { data: bills, refetch, loading, error } = useApiList<Bill>('/api/bills', { refreshMs: 30000 })
+  const outlook = getBillOutlook(bills, todayKey())
   const { data: walletAccounts } = useApiList<WalletAccount>('/api/wallet-accounts', { refreshMs: 30000 })
   const [form, setForm] = useState<BillForm>(emptyForm)
   const [editBill, setEditBill] = useState<Bill | null>(null)
@@ -206,6 +208,27 @@ export function BillsList({ categories, hidden = false, openAdd, onOpenAdd, onCl
 
   return (
     <div className="space-y-3">
+      <section className="glass-card p-4" aria-label="Ringkasan jatuh tempo">
+        <h3 className="text-base font-bold mb-3">Kebutuhan tagihan</h3>
+        {loading || error ? <p role="status">{error ? 'Ringkasan tidak tersedia. Coba muat ulang.' : 'Memuat tagihan…'}</p> : (
+          <>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                ['Terlambat', outlook.overdue], ['7 hari', outlook.next7], ['30 hari', outlook.next30],
+              ].map(([label, value]) => (
+                <div key={label} className="min-w-0">
+                  <div className="text-xs" style={{ color: 'var(--text-muted)' }}>{label}</div>
+                  <div className="text-sm font-bold break-words">{hidden ? MASKED : formatCurrency(Number(value))}</div>
+                </div>
+              ))}
+            </div>
+            <p className="text-xs mt-3 mb-0">Mulai hari ini; total 30 hari termasuk 7 hari. Tagihan terlambat terpisah.</p>
+            <p className="text-xs mt-2 mb-0">{outlook.nearest ? `Terdekat: ${hidden ? MASKED : outlook.nearest.name} · ${formatDate(outlook.nearest.dueDate)}` : 'Tidak ada tagihan mendatang tercatat.'}</p>
+            <p className="text-xs mt-2 mb-0">Hanya jatuh tempo yang sudah tercatat, bukan proyeksi pengulangan berikutnya.</p>
+            {outlook.invalidCount > 0 && <p role="alert" className="text-xs mt-2 mb-0" style={{ color: 'var(--red)' }}>{outlook.invalidCount} tagihan tidak valid tidak dihitung; periksa datanya.</p>}
+          </>
+        )}
+      </section>
       {sortedBills.length === 0 ? (
         <div className="glass-card">
           <EmptyHint

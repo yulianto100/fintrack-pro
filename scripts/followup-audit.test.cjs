@@ -189,6 +189,7 @@ test('transaction modal sends credit-card fields to the recurring schedule', asy
     recurringRequestIdRef: { current: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' },
     crypto: { randomUUID: () => 'cccccccc-cccc-cccc-cccc-cccccccccccc' },
     attachment: {}, isRecurring: true, recurringFrequency: 'monthly', capitalizeWords: s => s, learnCategoryMapping() {},
+    duplicate: undefined, duplicateAcknowledged: false, createdTransactionIdRef: { current: '' },
     onClose() {}, toast: { success() {}, error() {} }, addTransaction: async () => ({ id: 'new' }),
     fetch: async (url, options) => { assert.equal(url, '/api/recurring-transactions'); sent = JSON.parse(options.body); return { ok: true, json: async () => ({ success: true, data: { id: 'rec' } }) }; },
   });

@@ -10,6 +10,7 @@ import type { Category, Transaction, TransactionType, WalletType, WalletAccount,
 import { capitalizeWords, formatCurrency } from '@/lib/utils'
 import { learnCategoryMapping } from '@/lib/categorization'
 import { isCreditCardPayment } from '@/lib/transaction-rules'
+import { findDuplicateTransaction } from '@/lib/duplicate-transaction'
 import toast from 'react-hot-toast'
 import type { RecurringFrequency } from '@/types'
 import { SkeletonCard } from '@/components/shared/Skeleton'
@@ -73,7 +74,7 @@ function getEditableTags(transaction?: Transaction) {
 }
 
 export function TransactionModal({ transaction, defaultType = 'expense', onClose }: Props) {
-  const { addTransaction, updateTransaction } = useTransactions()
+  const { addTransaction, updateTransaction, allTransactions, loading: transactionsLoading, error: transactionsError } = useTransactions()
   const { data: categories, loading: catsLoading } = useApiList<Category>('/api/categories')
 
   // When editing a credit_expense, treat it as 'expense' type so tabs & category filter work correctly
@@ -133,6 +134,8 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
   // so this is fresh per intent and replayed on any retry of that intent.
   const addRequestIdRef = useRef(crypto.randomUUID())
   const recurringRequestIdRef = useRef(crypto.randomUUID())
+  const createdTransactionIdRef = useRef('')
+  const [acknowledgedDuplicate, setAcknowledgedDuplicate] = useState('')
   const lookupDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
@@ -179,6 +182,13 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
     setAmount(parseInt(numeric, 10).toLocaleString('id-ID'))
   }
   const getRawAmount = () => parseFloat(amount.replace(/\./g, '').replace(',', '.')) || 0
+  // shortcut: advisory check uses loaded history; chat/import and cross-device races need a server check if expanded.
+  const duplicate = !isEdit ? findDuplicateTransaction(allTransactions, {
+    type, amount: getRawAmount(), date, description, wallet, walletAccountId,
+    paymentMethod: type === 'expense' ? paymentMethod : 'wallet', creditCardId,
+  }, createdTransactionIdRef.current) : undefined
+  const duplicateKey = duplicate ? JSON.stringify([duplicate.id, type, amount, date, description, wallet, walletAccountId, paymentMethod, creditCardId]) : ''
+  const duplicateAcknowledged = !!duplicateKey && acknowledgedDuplicate === duplicateKey
 
   const handlePickFile = () => fileInputRef.current?.click()
 
@@ -423,6 +433,9 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
     const raw = getRawAmount()
     if (!raw || raw <= 0) { toast.error('Masukkan jumlah yang valid'); return }
     if (!categoryId && type !== 'transfer') { toast.error('Pilih kategori'); return }
+    if (!isEdit && duplicate && !duplicateAcknowledged) {
+      toast.error('Ada transaksi mirip. Periksa peringatan sebelum menyimpan.'); return
+    }
 
     // CC payment edit: validate target card is selected
     if (isCCPaymentEdit) {
@@ -492,7 +505,10 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
           }
       let result
       if (isEdit) result = await updateTransaction(transaction.id, data)
-      else        result = await addTransaction({ ...data, requestId: addRequestIdRef.current } as Partial<Transaction> & { requestId: string })
+      else {
+        result = await addTransaction({ ...data, requestId: addRequestIdRef.current } as Partial<Transaction> & { requestId: string })
+        if (result?.id) createdTransactionIdRef.current = result.id
+      }
 
       if (!isEdit && attachment.localFile && result?.id) {
         await uploadAttachment(attachment.localFile, result.id)
@@ -1228,6 +1244,29 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
                     ))}
                   </div>
                 )}
+              </div>
+            )}
+
+            {!isEdit && type !== 'transfer' && (
+              <div aria-live="polite" className="text-sm">
+                {duplicate ? (
+                  <div className="rounded-2xl p-3 space-y-2" style={{ background: 'var(--gold-dim)', border: '1px solid var(--gold)' }}>
+                    <div role="alert" style={{ color: 'var(--text-primary)' }}>
+                      <strong>Transaksi mirip sudah tercatat</strong>
+                      <div>{duplicate.description} · {formatCurrency(duplicate.amount)} · {duplicate.date.split('T')[0]}</div>
+                      <div>Nominal, tanggal, deskripsi, dan sumber dana sama. Periksa agar tidak tercatat dua kali.</div>
+                    </div>
+                    <label className="flex items-center gap-3 py-2 cursor-pointer" style={{ color: 'var(--text-primary)' }}>
+                      <input type="checkbox" checked={duplicateAcknowledged}
+                        onChange={event => setAcknowledgedDuplicate(event.target.checked ? duplicateKey : '')} />
+                      Tetap simpan sebagai transaksi baru
+                    </label>
+                  </div>
+                ) : (transactionsLoading || transactionsError) ? (
+                  <span style={{ color: 'var(--text-muted)' }}>
+                    {transactionsError ? 'Pemeriksaan duplikat tidak tersedia. Periksa riwayat sebelum menyimpan.' : 'Memeriksa riwayat transaksi…'}
+                  </span>
+                ) : null}
               </div>
             )}
 

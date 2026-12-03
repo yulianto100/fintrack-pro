@@ -16,6 +16,7 @@ import { useAccounts }        from '@/hooks/useAccounts'
 import { useApiList, useApiData } from '@/hooks/useApiData'
 import { useBalanceVisibility } from '@/hooks/useBalanceVisibility'
 import { AccountSummary }     from '@/components/account/AccountSummary'
+import { BalanceReconciliation } from '@/components/account/BalanceReconciliation'
 import { AccountInsights }    from '@/components/account/AccountInsights'
 import { AccountTabs, type AccountTab } from '@/components/account/AccountTabs'
 import { AccountSection }     from '@/components/account/AccountSection'
@@ -666,8 +667,8 @@ const CreditDetailSheet = memo(function CreditDetailSheet({ account, hidden, onC
 })
 
 // â”€â”€ BANK / EWALLET DETAIL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-const WalletDetailSheet = memo(function WalletDetailSheet({ account, hidden, onClose, onDelete, onToggleHidden }: {
-  account: UnifiedAccount; hidden: boolean; onClose: () => void; onDelete: () => void; onToggleHidden: () => void
+const WalletDetailSheet = memo(function WalletDetailSheet({ account, hidden, balanceUnavailable, onClose, onDelete, onToggleHidden }: {
+  account: UnifiedAccount; hidden: boolean; balanceUnavailable: boolean; onClose: () => void; onDelete: () => void; onToggleHidden: () => void
 }) {
   const isEwallet = account.type === 'ewallet'
   const balance   = safeNumber(account.balance)
@@ -759,6 +760,10 @@ const WalletDetailSheet = memo(function WalletDetailSheet({ account, hidden, onC
         />
       </SectionReveal>
 
+      <div className="relative z-10">
+        <BalanceReconciliation key={account.id} balance={balance} hidden={hidden} unavailable={balanceUnavailable} />
+      </div>
+
       <SectionReveal className="relative z-10 mb-6" delay={0.08}>
         <MonthlySummaryCards summary={monthlySummary} hidden={hidden} loading={transactionsLoading} />
       </SectionReveal>
@@ -809,7 +814,7 @@ function EmptyState({ type, onAdd }: { type: string; onAdd: () => void }) {
 
 // â”€â”€ Main page content â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 function AkunContent() {
-  const { accounts, loading, refetch, payBill } = useAccounts()
+  const { accounts, loading, walletsError, refetch, payBill } = useAccounts()
   const { setHandler } = useRefreshContext()
   const pathname     = usePathname()
   const searchParams = useSearchParams()
@@ -940,7 +945,7 @@ function AkunContent() {
             />
           ) : (
             <WalletDetailSheet key={`wallet-${selected.id}`}
-              account={selected} hidden={hidden}
+              account={selected} hidden={hidden} balanceUnavailable={loading || !!walletsError}
               onClose={() => setSelectedId(null)}
               onDelete={() => handleDelete(selected)}
               onToggleHidden={toggleHidden}

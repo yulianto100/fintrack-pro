@@ -11,6 +11,7 @@ import { useApiList }          from '@/hooks/useApiData'
 import { TransactionModal }    from '@/components/transactions/TransactionModal'
 import { TransactionGroup }    from '@/components/transactions/TransactionGroup'
 import { SummaryCards }        from '@/components/transactions/SummaryCards'
+import { MonthlyReport } from '@/components/transactions/MonthlyReport'
 import { SmartInsight }        from '@/components/transactions/SmartInsight'
 import { SpendingHeatmap }     from '@/components/transactions/SpendingHeatmap'
 import { EmptyState }          from '@/components/transactions/EmptyState'
@@ -18,7 +19,7 @@ import { FloatingActionButton } from '@/components/transactions/FloatingActionBu
 import { ChatInput } from '@/components/transactions/ChatInput'
 import { EmptyHint } from '@/components/shared/EmptyHint'
 import { SkeletonRow } from '@/components/shared/Skeleton'
-import type { Transaction, Category, TransactionType } from '@/types'
+import type { Transaction, Category, TransactionType, WalletAccount } from '@/types'
 import { toastConfirm } from '@/lib/toast-undo'
 import { useRefreshContext } from '../refresh-context'
 import { haptics } from '@/lib/haptics'
@@ -162,14 +163,17 @@ export default function TransactionsPage() {
   } = useTransactions()
 
   const { data: categories } = useApiList<Category>('/api/categories')
+  const { data: walletAccounts } = useApiList<WalletAccount>('/api/wallet-accounts')
+  const { data: reportTransactions, loading: reportLoading, error: reportError, refetch: refetchReport } = useApiList<Transaction>('/api/transactions?limit=-1', { refreshMs: 30000, refreshEvents: ['fintrack:transactions-updated'] })
   const { data: recentTags } = useApiList<{ tag: string; count: number }>('/api/tags/recent', { refreshMs: 60000 })
 
   useEffect(() => {
     setHandler(async () => {
       refetch()
+      refetchReport()
     })
     return () => setHandler(null)
-  }, [refetch, setHandler])
+  }, [refetch, refetchReport, setHandler])
 
   // Modal state
   const [modalOpen,    setModalOpen   ] = useState(false)
@@ -268,6 +272,7 @@ export default function TransactionsPage() {
           if (deleted > 0) toast.success(`${deleted} transaksi dihapus ✓`)
           if (failed.length) toast.error(`${failed.length} transaksi tidak dihapus`)
           refetch()
+          refetchReport()
         } catch (err: unknown) {
           setOptimisticHiddenIds(new Set())
           toast.error(err instanceof Error ? err.message : 'Gagal hapus')
@@ -276,7 +281,7 @@ export default function TransactionsPage() {
 
       void run()
     }, { confirmLabel: 'Hapus' })
-  }, [selectedIds, exitSelectionMode, refetch])
+  }, [selectedIds, exitSelectionMode, refetch, refetchReport])
 
   const handleBulkRecategorize = useCallback(() => {
     if (selectedIds.size === 0) return
@@ -305,10 +310,11 @@ export default function TransactionsPage() {
       if (updated > 0) toast.success(`${updated} transaksi diperbarui ✓`)
       if (failed.length) toast.error(`${failed.length} transaksi tidak diperbarui`)
       refetch()
+      refetchReport()
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Gagal mengubah kategori')
     }
-  }, [selectedIds, exitSelectionMode, refetch])
+  }, [selectedIds, exitSelectionMode, refetch, refetchReport])
 
   // ── Active filter chips ───────────────────────────────────────────────────────
 
@@ -356,8 +362,17 @@ export default function TransactionsPage() {
         })
       })
     }
+    for (const [key, label] of [
+      ['dateFrom', 'Dari'], ['dateTo', 'Sampai'], ['minAmount', 'Min Rp'], ['maxAmount', 'Maks Rp'],
+      ['walletAccountId', 'Rekening'], ['attachment', 'Struk'],
+    ] as const) {
+      if (filters[key] === undefined || filters[key] === '') continue
+      const value = key === 'walletAccountId' ? walletAccounts.find(a => a.id === filters[key])?.name || 'Rekening' :
+        key === 'attachment' ? (filters[key] === 'yes' ? 'Ada' : 'Tidak ada') : filters[key]
+      chips.push({ key, label: `${label}: ${value}`, remove: () => setFilters({ ...filters, [key]: undefined }) })
+    }
     return chips
-  }, [filters, monthOptions, categories, setFilters])
+  }, [filters, monthOptions, categories, walletAccounts, setFilters])
 
   const activeFilterCount = activeChips.length
   const filterIsActive = filterOpen || activeFilterCount > 0
@@ -670,6 +685,36 @@ export default function TransactionsPage() {
                   </div>
                 )}
 
+                <div className="grid grid-cols-2 gap-3">
+                  {([['dateFrom', 'Dari tanggal'], ['dateTo', 'Sampai tanggal']] as const).map(([key, label]) => (
+                    <label key={key} className="text-xs">{label}
+                      <input type="date" className="input-glass mt-1" value={filters[key] || ''} onChange={event => setFilters({ ...filters, date: undefined, month: undefined, [key]: event.target.value || undefined })} />
+                    </label>
+                  ))}
+                  {([['minAmount', 'Nominal minimum'], ['maxAmount', 'Nominal maksimum']] as const).map(([key, label]) => (
+                    <label key={key} className="text-xs">{label}
+                      <input type="number" min="0" step="any" className="input-glass mt-1" value={filters[key] ?? ''} onChange={event => {
+                        const value = event.target.valueAsNumber
+                        setFilters({ ...filters, [key]: Number.isFinite(value) && value >= 0 ? value : undefined })
+                      }} />
+                    </label>
+                  ))}
+                  <label className="text-xs">Rekening / E-Wallet
+                    <select className="input-glass mt-1" value={filters.walletAccountId || ''} onChange={event => setFilters({ ...filters, walletAccountId: event.target.value || undefined })}>
+                      <option value="">Semua rekening</option>
+                      {walletAccounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs">Struk
+                    <select className="input-glass mt-1" value={filters.attachment || ''} onChange={event => setFilters({ ...filters, attachment: (event.target.value || undefined) as 'yes' | 'no' | undefined })}>
+                      <option value="">Semua</option><option value="yes">Ada struk</option><option value="no">Tanpa struk</option>
+                    </select>
+                  </label>
+                </div>
+                {((filters.dateFrom && filters.dateTo && filters.dateFrom > filters.dateTo) ||
+                  (filters.minAmount !== undefined && filters.maxAmount !== undefined && filters.minAmount > filters.maxAmount)) &&
+                  <p role="alert" className="text-xs" style={{ color: 'var(--red)' }}>Batas awal/minimum melebihi batas akhir/maksimum.</p>}
+
                 {/* Clear filters */}
                 {hasActiveFilter && (
                   <button
@@ -711,6 +756,8 @@ export default function TransactionsPage() {
           selectedDate={filters.date}
           onSelectDate={(date) => setFilters({ ...filters, date })}
         />
+
+        <MonthlyReport transactions={reportTransactions} hidden={hidden} loading={reportLoading} error={reportError} />
 
         {/* Summary cards */}
         <SummaryCards

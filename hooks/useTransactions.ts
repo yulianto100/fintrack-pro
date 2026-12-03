@@ -6,6 +6,7 @@ import type { Transaction, TransactionFilters } from '@/types'
 import toast from 'react-hot-toast'
 import { isExpenseForSummary } from '@/lib/transaction-rules'
 import { haptics } from '@/lib/haptics'
+import { matchesTransactionFilters } from '@/lib/transaction-filters'
 
 export type TransactionSortBy = 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc'
 
@@ -77,8 +78,8 @@ export function useTransactions() {
         )
     }
 
-    return list
-  }, [transactions, searchQuery, sortBy, filters.date])
+    return list.filter(tx => matchesTransactionFilters(tx, filters))
+  }, [transactions, searchQuery, sortBy, filters])
 
   const stats = useMemo(() => {
     const income = transactions
@@ -95,7 +96,8 @@ export function useTransactions() {
 
   // Helper: true when any filter is active
   const hasActiveFilter = useMemo(() =>
-    !!(filters.month || filters.categoryId || filters.type || filters.wallet || filters.date || (filters.tags && filters.tags.length > 0)),
+    !!(filters.month || filters.categoryId || filters.type || filters.wallet || filters.date || filters.dateFrom || filters.dateTo ||
+      filters.minAmount !== undefined || filters.maxAmount !== undefined || filters.walletAccountId || filters.attachment || (filters.tags && filters.tags.length > 0)),
     [filters]
   )
 
