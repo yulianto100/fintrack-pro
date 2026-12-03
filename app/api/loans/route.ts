@@ -8,6 +8,7 @@ import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
 import type { Loan, Transaction, WalletAccount, WalletType } from '@/types'
 import { todayDateKey } from '@/lib/date-key'
+import { isValidDateKey } from '@/lib/utils'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -84,7 +85,8 @@ export async function POST(request: Request) {
 
     if (!personName) return NextResponse.json({ success: false, error: 'Nama peminjam wajib diisi' }, { status: 400 })
     if (!Number.isFinite(principalAmount) || principalAmount <= 0) return NextResponse.json({ success: false, error: 'Nominal tidak valid' }, { status: 400 })
-    if (!loanDate) return NextResponse.json({ success: false, error: 'Tanggal pinjam wajib diisi' }, { status: 400 })
+    if (!isValidDateKey(loanDate) || (body.dueDate && !isValidDateKey(body.dueDate)))
+      return NextResponse.json({ success: false, error: 'Tanggal pinjam atau jatuh tempo tidak valid' }, { status: 400 })
     if (!['cash', 'bank', 'ewallet'].includes(wallet)) return NextResponse.json({ success: false, error: 'Wallet tidak valid' }, { status: 400 })
 
     const db = getAdminDatabase()

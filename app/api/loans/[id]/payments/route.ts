@@ -7,7 +7,7 @@ import { isDatabaseKey } from '@/lib/firebase-key'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { Loan, LoanPayment, Transaction, WalletAccount, WalletType } from '@/types'
 import { todayDateKey } from '@/lib/date-key'
-import { safeNum } from '@/lib/utils'
+import { safeNum, isValidDateKey } from '@/lib/utils'
 
 async function getUserId(): Promise<string | null> {
   try {
@@ -68,7 +68,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       return NextResponse.json({ success: false, error: 'Request pembayaran tidak valid' }, { status: 400 })
 
     if (!Number.isFinite(amount) || amount <= 0) return NextResponse.json({ success: false, error: 'Nominal pembayaran tidak valid' }, { status: 400 })
-    if (!paymentDate) return NextResponse.json({ success: false, error: 'Tanggal pembayaran wajib diisi' }, { status: 400 })
+    if (!isValidDateKey(paymentDate)) return NextResponse.json({ success: false, error: 'Tanggal pembayaran tidak valid' }, { status: 400 })
     if (!['cash', 'bank', 'ewallet'].includes(wallet)) return NextResponse.json({ success: false, error: 'Wallet tidak valid' }, { status: 400 })
 
     const db = getAdminDatabase()

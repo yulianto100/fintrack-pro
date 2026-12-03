@@ -7,7 +7,7 @@ import { acquireFinancialLocks } from '@/lib/financial-lock'
 import { calculateWalletBalance, inferOpeningBalance } from '@/lib/wallet-balance'
 import { recalcLoanAfterEdit, collectLoanTransactionIds } from '@/lib/loan-rules'
 import type { Loan, LoanPayment, Transaction, WalletAccount, WalletType } from '@/types'
-import { safeNum } from '@/lib/utils'
+import { safeNum, isValidDateKey } from '@/lib/utils'
 import { todayDateKey } from '@/lib/date-key'
 
 async function getUserId(): Promise<string | null> {
@@ -26,6 +26,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
   try {
     const body = await request.json()
+    if ((body.loanDate !== undefined && !isValidDateKey(body.loanDate)) || (body.dueDate && !isValidDateKey(body.dueDate)))
+      return NextResponse.json({ success: false, error: 'Tanggal pinjam atau jatuh tempo tidak valid' }, { status: 400 })
     const db = getAdminDatabase()
     const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
     if (!releaseLock) return NextResponse.json({ success: false, error: 'Transaksi sedang diproses' }, { status: 409 })

@@ -116,6 +116,17 @@ for (const scope of ['deposits', 'sbn']) test(`7: ${scope} maturity refuses fina
   assert.deepEqual(db.get(p('transactions')), {});
 });
 
+for (const [file, body, id] of [
+  ['loans', { personName: 'Fixture', principalAmount: 1, loanDate: 'invalid' }],
+  ['loans/[id]', { loanDate: '2026-02-30' }, 'loan'],
+  ['loans/[id]/payments', { amount: 1, paymentDate: 'invalid' }, 'loan'],
+]) test(`19: ${file} rejects invalid calendar dates before financial mutation`, async () => {
+  const db = new Database({ locks: {}, transactions: { fund: tx('fund', 'income', 100) }, loans: { loan: { id: 'loan', personName: 'Fixture', principalAmount: 10, paidAmount: 0, remainingAmount: 10, loanDate: '2026-12-01', wallet: 'cash' } } });
+  const before = JSON.stringify(db.data.users);
+  const handler = route(`app/api/${file}/route.ts`, db); const result = await handler[file === 'loans/[id]' ? 'PATCH' : 'POST'](request(body), params(id || 'loan'));
+  assert.equal(result.status, 400); assert.equal(JSON.stringify(db.data.users), before);
+});
+
 test('6: transaction editor sends explicit null for cleared wallet IDs', async () => {
   let sent;
   const save = callback('components/transactions/TransactionModal.tsx', 'handleSave', {
