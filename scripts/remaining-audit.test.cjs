@@ -127,6 +127,14 @@ for (const [file, body, id] of [
   assert.equal(result.status, 400); assert.equal(JSON.stringify(db.data.users), before);
 });
 
+test('16: SBN edits reject negative principal and store parsed numeric fields', async () => {
+  const db = new Database({ locks: {}, portfolio: { sbn: { asset: { id: 'asset', nominal: 100, annualRate: 6, taxRate: 10, tenorMonths: 12, startDate: '2026-01-01', status: 'active' } } } });
+  const handler = route('app/api/portfolio/sbn/route.ts', db); const before = JSON.stringify(db.data.users);
+  assert.equal((await handler.PATCH(request({ id: 'asset', nominal: -100 }))).status, 400); assert.equal(JSON.stringify(db.data.users), before);
+  assert.equal((await handler.PATCH(request({ id: 'asset', nominal: '200', annualRate: '6', taxRate: '10', tenorMonths: '12' }))).status, 200);
+  for (const field of ['nominal', 'annualRate', 'taxRate', 'tenorMonths']) assert.equal(typeof db.get(p('portfolio/sbn/asset/' + field)), 'number');
+});
+
 test('6: transaction editor sends explicit null for cleared wallet IDs', async () => {
   let sent;
   const save = callback('components/transactions/TransactionModal.tsx', 'handleSave', {

@@ -128,10 +128,11 @@ export async function PATCH(request: Request) {
         const t = Number(updates.taxRate      ?? cur.taxRate)
         const m = Number(updates.tenorMonths  ?? cur.tenorMonths)
         const s = String(updates.startDate    ?? cur.startDate)
-        if (![n, r, t, m].every(Number.isFinite) || m <= 0 || !isValidDateKey(s))
+        if (![n, r, t, m].every(Number.isFinite) || n <= 0 || r <= 0 || t < 0 || t > 100 || !Number.isInteger(m) || m <= 0 || !isValidDateKey(s))
           return NextResponse.json({ success: false, error: 'Nilai tidak valid' }, { status: 400 })
         const { grossReturn, taxAmount, netReturn, totalFinal } = calcSBN(n, r, m, t)
-        Object.assign(updates, { grossReturn, taxAmount, netReturn, totalFinal, maturityDate: addMonthsToDateKey(s, m) })
+        Object.assign(updates, { nominal: n, annualRate: r, taxRate: t, tenorMonths: m, startDate: s,
+          grossReturn, taxAmount, netReturn, totalFinal, maturityDate: addMonthsToDateKey(s, m) })
       }
     }
 
