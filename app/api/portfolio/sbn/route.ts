@@ -114,6 +114,7 @@ export async function PATCH(request: Request) {
     try {
     // Recompute derived fields whenever a financial input changes, so
     // netReturn/totalFinal/maturityDate never drift from nominal/rate/tenor.
+    let calculationSource: SBNHolding | undefined
     const touchesFinancials = ['nominal', 'annualRate', 'taxRate', 'tenorMonths', 'startDate']
       .some((k) => updates[k] !== undefined)
     if (touchesFinancials) {
@@ -121,6 +122,7 @@ export async function PATCH(request: Request) {
       const snap = await db.ref(`users/${userId}/portfolio/sbn/${id}`).get()
       if (snap.exists()) {
         const cur = snap.val() as SBNHolding
+        calculationSource = cur
         const n = Number(updates.nominal      ?? cur.nominal)
         const r = Number(updates.annualRate   ?? cur.annualRate)
         const t = Number(updates.taxRate      ?? cur.taxRate)
@@ -140,8 +142,10 @@ export async function PATCH(request: Request) {
       if (!snap.exists()) return NextResponse.json({ success: false, error: 'SBN tidak ditemukan' }, { status: 404 })
       try {
         const { payoutMaturedSBN } = await import('@/lib/notifications')
-        await payoutMaturedSBN(db, userId, id, snap.val() as SBNHolding, updates)
+        await payoutMaturedSBN(db, userId, id, snap.val() as SBNHolding, updates, calculationSource)
       } catch (payoutErr) {
+        if (payoutErr instanceof Error && payoutErr.message.startsWith('PAYOUT_STALE:'))
+          return NextResponse.json({ success: false, error: 'Investasi berubah; ulangi pencairan' }, { status: 409 })
         if (payoutErr instanceof Error && payoutErr.message.startsWith('PAYOUT_REVIEW_REQUIRED:'))
           return NextResponse.json({ success: false, code: 'PAYOUT_REVIEW_REQUIRED', error: 'Pencairan lama perlu verifikasi. Saldo tidak ditambah otomatis.' }, { status: 409 })
         throw payoutErr

@@ -143,6 +143,7 @@ export async function PATCH(request: Request) {
     if (updates.status !== 'matured' && !release) return NextResponse.json({ success: false, error: 'Investasi sedang diproses' }, { status: 409 })
     try {
     // Recalculate derived fields whenever any financial input changes
+    let calculationSource: Deposit | undefined
     const hasFinancialChange =
       parsedNominal !== undefined ||
       parsedInterestRate !== undefined ||
@@ -154,6 +155,7 @@ export async function PATCH(request: Request) {
       const snap = await db.ref(`users/${userId}/portfolio/deposits/${id}`).get()
       if (snap.exists()) {
         const current = snap.val() as Deposit
+        calculationSource = current
         const n = parsedNominal      ?? current.nominal
         const r = parsedInterestRate ?? current.interestRate
         const t = parsedTenorMonths  ?? current.tenorMonths
@@ -171,8 +173,10 @@ export async function PATCH(request: Request) {
       if (!snap.exists()) return NextResponse.json({ success: false, error: 'Deposito tidak ditemukan' }, { status: 404 })
       try {
         const { payoutMaturedDeposit } = await import('@/lib/notifications')
-        await payoutMaturedDeposit(db, userId, id, snap.val() as Deposit, updates)
+        await payoutMaturedDeposit(db, userId, id, snap.val() as Deposit, updates, calculationSource)
       } catch (payoutErr) {
+        if (payoutErr instanceof Error && payoutErr.message.startsWith('PAYOUT_STALE:'))
+          return NextResponse.json({ success: false, error: 'Investasi berubah; ulangi pencairan' }, { status: 409 })
         if (payoutErr instanceof Error && payoutErr.message.startsWith('PAYOUT_REVIEW_REQUIRED:'))
           return NextResponse.json({ success: false, code: 'PAYOUT_REVIEW_REQUIRED', error: 'Pencairan lama perlu verifikasi. Saldo tidak ditambah otomatis.' }, { status: 409 })
         throw payoutErr

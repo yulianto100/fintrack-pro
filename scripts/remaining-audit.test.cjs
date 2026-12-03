@@ -102,6 +102,20 @@ test('15: recurring setup failure never announces success or closes the retryabl
   assert.ok(messages.includes('Fixture rejected')); assert.ok(!messages.some(m => m.includes('dibuat')));
 });
 
+for (const scope of ['deposits', 'sbn']) test(`7: ${scope} maturity refuses financial snapshot changed before payout lock`, async () => {
+  const holding = scope === 'deposits'
+    ? { id: 'asset', userId, bankName: 'Fixture', nominal: 100, interestRate: 12, tenorMonths: 12, startDate: '2020-01-01', status: 'active' }
+    : { id: 'asset', userId, seri: 'FIXTURE', nominal: 100, annualRate: 12, taxRate: 10, tenorMonths: 12, startDate: '2020-01-01', status: 'active' };
+  const db = new Database({ portfolio: { [scope]: { asset: holding } }, transactions: {} });
+  const original = db.ref.bind(db); let changed = false;
+  db.ref = (path = '') => { const ref = original(path); if (path === p(`portfolio/${scope}/asset`)) { const get = ref.get; ref.get = async () => {
+    const snap = await get(); const frozen = snap.val(); if (!changed) { changed = true; db.put(path + '/' + (scope === 'deposits' ? 'interestRate' : 'annualRate'), 24); } return { ...snap, val: () => frozen };
+  }; } return ref; };
+  const result = await route(`app/api/portfolio/${scope}/route.ts`, db).PATCH(request({ id: 'asset', status: 'matured', nominal: 200 }));
+  assert.equal(result.status, 409); assert.equal(db.get(p(`portfolio/${scope}/asset/status`)), 'active');
+  assert.deepEqual(db.get(p('transactions')), {});
+});
+
 test('6: transaction editor sends explicit null for cleared wallet IDs', async () => {
   let sent;
   const save = callback('components/transactions/TransactionModal.tsx', 'handleSave', {

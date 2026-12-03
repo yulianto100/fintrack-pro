@@ -57,6 +57,7 @@ export async function payoutMaturedDeposit(
   depositId: string,
   deposit: Deposit,
   holdingUpdates: Record<string, unknown> = {},
+  expectedHolding?: Deposit,
 ): Promise<void> {
   // Serialize with every other money mutation on this account: the
   // check-then-act below is not atomic, so a cron run and a PATCH matured
@@ -74,6 +75,8 @@ export async function payoutMaturedDeposit(
     return
   }
   const storedDeposit = depositSnap.val() as Deposit
+  if (expectedHolding && ['nominal', 'interestRate', 'tenorMonths', 'startDate'].some(key =>
+    storedDeposit[key as keyof Deposit] !== expectedHolding[key as keyof Deposit])) throw new Error('PAYOUT_STALE: investasi berubah, ulangi')
   deposit = { ...storedDeposit, ...holdingUpdates } as Deposit
   if (deposit.payoutTransactionId || deposit.maturedAt) {
     if (Object.keys(holdingUpdates).length) await depositRef.update(holdingUpdates)
@@ -195,6 +198,7 @@ export async function payoutMaturedSBN(
   sbnId: string,
   holding: SBNHolding,
   holdingUpdates: Record<string, unknown> = {},
+  expectedHolding?: SBNHolding,
 ): Promise<void> {
   // Same check-then-act guard as the deposit payout: one atomic section per
   // account so the daily cron and the PATCH route can never both credit.
@@ -208,6 +212,8 @@ export async function payoutMaturedSBN(
     return
   }
   const storedHolding = holdingSnap.val() as SBNHolding
+  if (expectedHolding && ['nominal', 'annualRate', 'taxRate', 'tenorMonths', 'startDate'].some(key =>
+    storedHolding[key as keyof SBNHolding] !== expectedHolding[key as keyof SBNHolding])) throw new Error('PAYOUT_STALE: investasi berubah, ulangi')
   holding = { ...storedHolding, ...holdingUpdates } as SBNHolding
   if (holding.payoutTransactionId || holding.maturedAt) {
     if (Object.keys(holdingUpdates).length) await holdingRef.update(holdingUpdates)
