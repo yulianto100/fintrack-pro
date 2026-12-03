@@ -93,6 +93,8 @@
 }
 
 html {
+  background-color: var(--surface-0);
+  color-scheme: light;
   scroll-behavior: smooth;
   -webkit-text-size-adjust: 100%;
   height: 100%;
@@ -484,6 +486,10 @@ input[type="date"]::-webkit-date-and-time-value {
   --text-primary:   #F0FAF4;
   --text-secondary: #D1FAE5;
   --text-muted:     #6EE7A0;
+}
+
+html.dark {
+  color-scheme: dark;
 }
 
 /* Dark mode body background */
