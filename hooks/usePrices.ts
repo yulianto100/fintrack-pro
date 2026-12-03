@@ -51,6 +51,8 @@ export function useGoldPrices() {
 // ─── Stock prices ─────────────────────────────────────────────────────────────
 export function useStockPrices(symbols: string[]) {
   const { stockPrices, setStockPrices } = useStore()
+  const pricesRef = useRef(stockPrices)
+  pricesRef.current = stockPrices
   const [loading, setLoading] = useState(symbols.length > 0)
   const timer      = useRef<NodeJS.Timeout>()
   const symbolsKey = [...symbols].sort().join(',')
@@ -67,10 +69,16 @@ export function useStockPrices(symbols: string[]) {
         })
         const json = await res.json()
         if (!res.ok || !json.success) throw new Error(json.error || 'Harga saham tidak tersedia')
-        Object.assign(prices, json.data)
+        for (const symbol of unique.slice(i, i + 50)) {
+          const value = json.data?.[symbol]
+          const previous = pricesRef.current[symbol]
+          prices[symbol] = value ? { ...value, isStale: false } : previous ? { ...previous, isStale: true } : null
+        }
       }
       setStockPrices(prices)
     } catch (err) {
+      const stale = Object.fromEntries(symbols.map(symbol => [symbol, pricesRef.current[symbol] ? { ...pricesRef.current[symbol]!, isStale: true } : null]))
+      setStockPrices(stale)
       console.error('[useStockPrices]', err)
     } finally {
       setLoading(false)

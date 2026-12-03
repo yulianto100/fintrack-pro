@@ -99,7 +99,7 @@ export interface StockHolding {
 
 export interface StockPrice {
   symbol: string; name: string; currentPrice: number
-  change: number; changePercent: number; volume?: number; updatedAt: string
+  change: number; changePercent: number; volume?: number; updatedAt: string; isStale?: boolean
 }
 
 export interface StockWithValue extends StockHolding {

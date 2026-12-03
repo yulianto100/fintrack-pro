@@ -40,15 +40,15 @@ export default function DashboardPage() {
   // Full history (limit=-1 → unlimited, capped 10000 server-side): wallet
   // balances and monthly stats computed from a 500-row window silently drift
   // for accounts with more transactions.
-  const { data: allTx, refetch: refetchAllTx } = useApiList<Transaction>('/api/transactions?limit=-1', { refreshMs: 60000 })
-  const { data: creditCards } = useApiList<CreditCard>('/api/credit-cards', { refreshMs: 60000 })
-  const { data: loans } = useApiList<Loan>('/api/loans', { refreshMs: 60000 })
-  const { data: walletAccounts, refetch: refetchWalletAccounts } = useApiList<{ id: string; name: string; type: 'bank' | 'ewallet'; balance: number }>('/api/wallet-accounts', { refreshMs: 30000 })
-  const { data: goldHoldings, refetch: refetchGoldHoldings } = useApiList<GoldHolding>('/api/portfolio/gold', { refreshMs: 60000 })
-  const { data: stocks, refetch: refetchStocks } = useApiList<StockHolding>('/api/portfolio/stocks', { refreshMs: 60000 })
-  const { data: deposits, refetch: refetchDeposits } = useApiList<Deposit>('/api/portfolio/deposits?status=all', { refreshMs: 60000 })
-  const { data: sbnList, refetch: refetchSbn } = useApiList<SBNHolding>('/api/portfolio/sbn', { refreshMs: 120000 })
-  const { data: reksadanaList, refetch: refetchReksadana } = useApiList<ReksadanaHolding>('/api/portfolio/reksadana', { refreshMs: 120000 })
+  const { data: allTx, refetch: refetchAllTx, loading: txLoading, error: txError } = useApiList<Transaction>('/api/transactions?limit=-1', { refreshMs: 60000 })
+  const { data: creditCards, loading: cardsLoading, error: cardsError } = useApiList<CreditCard>('/api/credit-cards', { refreshMs: 60000 })
+  const { data: loans, loading: loansLoading, error: loansError } = useApiList<Loan>('/api/loans', { refreshMs: 60000 })
+  const { data: walletAccounts, refetch: refetchWalletAccounts, loading: walletsLoading, error: walletsError } = useApiList<{ id: string; name: string; type: 'bank' | 'ewallet'; balance: number }>('/api/wallet-accounts', { refreshMs: 30000 })
+  const { data: goldHoldings, refetch: refetchGoldHoldings, loading: goldHoldingsLoading, error: goldHoldingsError } = useApiList<GoldHolding>('/api/portfolio/gold', { refreshMs: 60000 })
+  const { data: stocks, refetch: refetchStocks, loading: stocksLoading, error: stocksError } = useApiList<StockHolding>('/api/portfolio/stocks', { refreshMs: 60000 })
+  const { data: deposits, refetch: refetchDeposits, loading: depositsLoading, error: depositsError } = useApiList<Deposit>('/api/portfolio/deposits?status=all', { refreshMs: 60000 })
+  const { data: sbnList, refetch: refetchSbn, loading: sbnLoading, error: sbnError } = useApiList<SBNHolding>('/api/portfolio/sbn', { refreshMs: 120000 })
+  const { data: reksadanaList, refetch: refetchReksadana, loading: fundsLoading, error: fundsError } = useApiList<ReksadanaHolding>('/api/portfolio/reksadana', { refreshMs: 120000 })
   const { data: budgets, refetch: refetchBudgets } = useApiList<BudgetStatus>('/api/budget', { refreshMs: 60000 })
 
   const stockSymbols = useMemo(() => (stocks || []).map((s) => s.symbol), [stocks])
@@ -98,7 +98,7 @@ export default function DashboardPage() {
   const walletBalances = useMemo(() => calculateWalletTotals(allTx, walletAccounts), [allTx, walletAccounts])
 
   const goldValue = useMemo(
-    () => goldHoldings.reduce((sum, h) => sum + h.grams * (goldPrices?.[h.source]?.sellPrice || 0), 0),
+    () => goldHoldings.reduce((sum, h) => sum + h.grams * (goldPrices?.[h.source]?.sellPrice || h.buyPrice || 0), 0),
     [goldHoldings, goldPrices],
   )
 
@@ -109,7 +109,7 @@ export default function DashboardPage() {
   )
 
   const stockValue = useMemo(
-    () => (stocks || []).reduce((sum, h) => sum + h.lots * 100 * (stockPrices?.[h.symbol]?.currentPrice || 0), 0),
+    () => (stocks || []).reduce((sum, h) => sum + h.lots * 100 * (stockPrices?.[h.symbol]?.currentPrice || h.avgPrice || 0), 0),
     [stocks, stockPrices],
   )
 
@@ -136,15 +136,19 @@ export default function DashboardPage() {
   const prevWealthBase = Math.max(1, totalWealth - monthlyChange)
   const monthlyChangePct = (monthlyChange / prevWealthBase) * 100
 
+  const wealthComplete = ![txLoading, cardsLoading, loansLoading, walletsLoading, goldHoldingsLoading, stocksLoading, depositsLoading, sbnLoading, fundsLoading].some(Boolean) &&
+    ![txError, cardsError, loansError, walletsError, goldHoldingsError, stocksError, depositsError, sbnError, fundsError].some(Boolean) &&
+    stocks.every(h => (stockPrices?.[h.symbol]?.currentPrice || 0) > 0 && !stockPrices[h.symbol]?.isStale) &&
+    goldHoldings.every(h => (goldPrices?.[h.source]?.sellPrice || 0) > 0 && goldPrices?.[h.source]?.isLive)
   useEffect(() => {
-    if (totalWealth > 0) {
+    if (wealthComplete && Number.isFinite(totalWealth)) {
       fetch('/api/net-worth-history', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ value: totalWealth }),
       }).catch(() => {})
     }
-  }, [totalWealth, allTx.length])
+  }, [totalWealth, allTx.length, wealthComplete])
 
   useEffect(() => {
     const handler = () => refetchAllTx()
@@ -191,6 +195,7 @@ export default function DashboardPage() {
           />
         )}
 
+        {!wealthComplete && <p className="text-xs" role="status" style={{ color: 'var(--text-muted)' }}>Valuasi sementara: sebagian data/harga belum tersedia atau memakai harga terakhir/modal. Riwayat tidak diperbarui.</p>}
         <MonthlyCashflowCard
           income={monthStats.income}
           expense={monthStats.expense}

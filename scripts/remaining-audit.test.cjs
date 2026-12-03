@@ -5,11 +5,11 @@ const vm = require('node:vm');
 const ts = require('typescript');
 const { Database, load, userId, request, params } = require('./route-fixture.cjs');
 const p = rel => `users/${userId}/${rel}`;
-function callback(file, name, context) {
+function callback(file, name, context, owner) {
   const ast = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let found;
-  function visit(node) { if (ts.isVariableDeclaration(node) && node.name.getText(ast) === name) found = node.initializer; ts.forEachChild(node, visit); }
-  visit(ast); assert.ok(found, `${file}: ${name}`);
+  function visit(node) { if (!found && ts.isVariableDeclaration(node) && node.name.getText(ast) === name) found = node.initializer; ts.forEachChild(node, visit); }
+  visit(owner ? ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === owner) : ast); assert.ok(found, `${file}: ${name}`);
   return vm.runInNewContext(ts.transpileModule(found.getText(ast), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
 }
 function declarations(file, names, context) {
@@ -155,6 +155,16 @@ test('13: received loan repayment is positive in account summary and transaction
   const summary = getWalletMonthlySummary([row], 'bank'); assert.equal(summary.income, 50); assert.equal(summary.expense, 0); assert.equal(summary.net, 50);
   const { getTransactionTone } = declarations('components/account/AccountTransactionList.tsx', ['isInvestmentTransaction', 'getTransactionTone'], { ...rules, ArrowLeftRight: {}, TrendingUp: {}, ArrowDownLeft: {}, ArrowUpRight: {} });
   assert.equal(getTransactionTone(row, 'bank').name, 'income');
+});
+
+test('18: a missing stock quote never erases the last known price', async () => {
+  let saved;
+  const fetchPrices = callback('hooks/usePrices.ts', 'fetch_', {
+    useCallback: fn => fn, symbols: ['FIXTURE'], symbolsKey: 'FIXTURE', pricesRef: { current: { FIXTURE: { currentPrice: 120 } } },
+    setStockPrices: values => { saved = values; }, setLoading() {}, console: { error() {} },
+    fetch: async () => ({ ok: true, json: async () => ({ success: true, data: { FIXTURE: null } }) }),
+  }, 'useStockPrices');
+  await fetchPrices(); assert.equal(saved.FIXTURE.currentPrice, 120); assert.equal(saved.FIXTURE.isStale, true);
 });
 
 test('6: transaction editor sends explicit null for cleared wallet IDs', async () => {
