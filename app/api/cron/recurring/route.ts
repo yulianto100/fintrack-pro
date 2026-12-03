@@ -4,6 +4,8 @@ import { persistNotificationOnce } from '@/lib/notifications-store'
 import { advanceDateKey, type PeriodFrequency, todayDateKey } from '@/lib/date-key'
 import { calculateWalletBalance, ensureOpeningBalance } from '@/lib/wallet-balance'
 import { isExpenseForWalletBalance } from '@/lib/transaction-rules'
+import { isDatabaseKey } from '@/lib/firebase-key'
+import { safeNum } from '@/lib/safe-num'
 import type { RecurringTransaction, Transaction } from '@/types'
 
 const FREQUENCIES = new Set<PeriodFrequency>(['daily', 'weekly', 'monthly', 'yearly'])
@@ -48,13 +50,16 @@ export async function GET(req: Request) {
             const runKey = `recur_${recurId}_${item.nextRunDate}`
             const now = new Date().toISOString()
             const nextDate = advanceDateKey(runDate, item.frequency as PeriodFrequency)
-            const openingBalance = item.walletAccountId
+            if (item.paymentMethod !== undefined && item.paymentMethod !== 'wallet' && item.paymentMethod !== 'credit_card') continue
+            const isCard = item.paymentMethod === 'credit_card'
+            if (isCard && (item.type !== 'expense' || !isDatabaseKey(item.creditCardId))) continue
+            const openingBalance = !isCard && item.walletAccountId
               ? await ensureOpeningBalance(db, userId, item.wallet, item.walletAccountId)
               : 0
             const tx: Transaction = {
               id: runKey,
               userId,
-              type: item.type,
+              type: isCard ? 'credit_expense' : item.type,
               amount,
               categoryId: item.categoryId,
               categoryName: item.categoryName,
@@ -63,6 +68,11 @@ export async function GET(req: Request) {
               date: runDate,
               wallet: item.wallet,
               ...(item.walletAccountId && { walletAccountId: item.walletAccountId }),
+              ...(isCard && {
+                paymentMethod: 'credit_card' as const,
+                creditCardId: item.creditCardId,
+                ...(item.creditCardName && { creditCardName: item.creditCardName }),
+              }),
               tags: ['recurring'],
               createdAt: now,
               updatedAt: now,
@@ -75,7 +85,7 @@ export async function GET(req: Request) {
               if (current === null) return current
               const schedule = current?.recurringTransactions?.[recurId]
               if (!schedule || !schedule.isActive || schedule.nextRunDate !== runDate) return undefined
-              if (['type', 'amount', 'wallet', 'walletAccountId', 'categoryId', 'categoryName', 'categoryIcon', 'description', 'frequency']
+              if (['type', 'amount', 'wallet', 'walletAccountId', 'paymentMethod', 'creditCardId', 'creditCardName', 'categoryId', 'categoryName', 'categoryIcon', 'description', 'frequency']
                 .some(field => (schedule[field] ?? null) !== (item[field as keyof RecurringTransaction] ?? null))) return undefined
               if (current.transactions?.[runKey]) return undefined
               const financialLocks = Object.values(current.locks?.financial || {}) as Array<{ expiresAt?: number }>
@@ -87,7 +97,7 @@ export async function GET(req: Request) {
                 item.walletAccountId,
                 openingBalance,
               ) < amount) return undefined
-              return {
+              const next: Record<string, unknown> = {
                 ...current,
                 transactions: { ...(current.transactions || {}), [runKey]: tx },
                 recurringTransactions: {
@@ -95,6 +105,16 @@ export async function GET(req: Request) {
                   [recurId]: { ...schedule, nextRunDate: nextDate, updatedAt: now },
                 },
               }
+              if (isCard) {
+                const cardId = item.creditCardId!
+                const card = current.creditCards?.[cardId]
+                if (!card || safeNum(card.used) + amount > safeNum(card.limit)) return undefined
+                next.creditCards = {
+                  ...(current.creditCards || {}),
+                  [cardId]: { ...card, used: safeNum(card.used) + amount, updatedAt: now },
+                }
+              }
+              return next
             })
             if (!execution.committed) continue
 

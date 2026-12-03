@@ -344,19 +344,19 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
 
     // If deleting a credit_expense, also reduce the card's used amount
     const snap = await ref.get()
-    if (snap.exists()) {
-      const tx: Transaction = snap.val()
+    const tx = snap.exists() ? snap.val() as Transaction : null
+    if (tx) {
       if (tx.isExternalTransfer || isDomainTransaction(tx)) {
         return NextResponse.json({ success: false, error: 'Ubah atau batalkan transaksi terkait lewat fitur asalnya' }, { status: 409 })
       }
-      await deleteTransactionAttachment(userId, (await params).id, tx)
+      const isPurchase = isCreditCardPurchase(tx)
       const isCCPayment = (tx.tags || []).includes('credit_card_payment') || tx.categoryId === 'credit_card_payment'
-      if (tx.creditCardId && (tx.type === 'credit_expense' || isCCPayment)) {
+      if (tx.creditCardId && (isPurchase || isCCPayment)) {
         const ccSnap = await db.ref(`users/${userId}/creditCards/${tx.creditCardId}`).get()
         if (ccSnap.exists()) {
           const cc    = ccSnap.val()
           // Deleting an expense refunds the card; deleting a payment restores the debt.
-          const newUsed = tx.type === 'credit_expense'
+          const newUsed = isPurchase
             ? Math.max(0, safeNum(cc.used) - safeNum(tx.amount))
             : Math.max(0, safeNum(cc.used) + safeNum(tx.amount))
           await db.ref().update({
@@ -364,12 +364,14 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
             [`users/${userId}/creditCards/${tx.creditCardId}/used`]: newUsed,
             [`users/${userId}/creditCards/${tx.creditCardId}/updatedAt`]: new Date().toISOString(),
           })
+          await deleteTransactionAttachment(userId, (await params).id, tx)
           return NextResponse.json({ success: true })
         }
       }
     }
 
     await ref.remove()
+    if (tx) await deleteTransactionAttachment(userId, (await params).id, tx)
     return NextResponse.json({ success: true })
     } finally {
       await releaseLock().catch(() => {})

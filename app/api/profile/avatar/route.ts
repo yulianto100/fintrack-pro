@@ -90,7 +90,7 @@ export async function POST(request: Request) {
     }
 
     const extension = getExtension(detectedType)
-    const avatarPath = `users/${userId}/profile/avatar-${Date.now()}.${extension}`
+    const avatarPath = `users/${userId}/profile/avatar-${randomUUID()}.${extension}`
     const downloadToken = randomUUID()
 
     try {

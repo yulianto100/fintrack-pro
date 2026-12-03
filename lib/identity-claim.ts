@@ -33,6 +33,25 @@ export async function claimIdentity(db: Database, uid: string, email: string, us
   if (!result.committed) return null
 
   return {
+    async activate(): Promise<boolean> {
+      const result = await ref.transaction((current) => {
+        if (current === null) return current
+        const state = { ...current }
+        for (const [kind, claimKey] of keys) {
+          const claim = state[kind]?.[claimKey] as Claim | undefined
+          if (!claim || claim.owner !== owner || claim.uid !== uid) return undefined
+        }
+        for (const [kind, claimKey] of keys) {
+          state[kind] = { ...(state[kind] || {}) }
+          state[kind][claimKey] = { ...state[kind][claimKey], status: 'active', updatedAt: Date.now() }
+        }
+        return state
+      })
+      return result.committed && keys.every(([kind, claimKey]) => {
+        const claim = result.snapshot.child(`${kind}/${claimKey}`).val() as Claim | null
+        return claim?.owner === owner && claim.uid === uid && claim.status === 'active'
+      })
+    },
     activeUpdates(): Record<string, Claim> {
       return Object.fromEntries(keys.map(([kind, claimKey]) => [
         `identityClaims/${kind}/${claimKey}`,

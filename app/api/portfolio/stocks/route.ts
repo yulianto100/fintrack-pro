@@ -82,7 +82,13 @@ export async function POST(request: Request) {
       const result = await purchaseInvestment(db, userId, 'stocks', holding, parsedLots * 100 * parsedAvgPrice, body.funding, requestId)
       return NextResponse.json(result.body, { status: result.status })
     }
-    await newRef.set(holding)
+    const created = await newRef.transaction(current => current === null ? holding : undefined)
+    if (!created.committed) {
+      const current = await newRef.get()
+      if (current.exists())
+        return NextResponse.json({ success: true, data: current.val(), merged: false }, { status: 201 })
+      return NextResponse.json({ success: false, error: 'Investasi sedang diproses' }, { status: 409 })
+    }
     return NextResponse.json({ success: true, data: holding, merged: false }, { status: 201 })
   } catch (err) {
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 })

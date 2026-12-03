@@ -85,7 +85,13 @@ export async function POST(request: Request) {
       const result = await purchaseInvestment(db, userId, 'gold', { ...holding, id: newRef.key! }, parsedGrams * parsedBuyPrice, body.funding, requestId)
       return NextResponse.json(result.body, { status: result.status })
     }
-    await newRef.set(holding)
+    const created = await newRef.transaction(current => current === null ? holding : undefined)
+    if (!created.committed) {
+      const current = await newRef.get()
+      if (current.exists())
+        return NextResponse.json({ success: true, data: current.val() }, { status: 201 })
+      return NextResponse.json({ success: false, error: 'Investasi sedang diproses' }, { status: 409 })
+    }
     return NextResponse.json({ success: true, data: holding }, { status: 201 })
   } catch (err) {
     console.error('[POST /api/portfolio/gold]', err)

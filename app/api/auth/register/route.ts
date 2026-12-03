@@ -57,25 +57,44 @@ export async function POST(request: Request) {
     if (!identityClaim)
       return NextResponse.json({ success: false, error: 'Email atau username sudah digunakan' }, { status: 409 })
 
-    try {
-      // Simpan auth, legacy indexes, dan claim permanen dalam satu atomic root update.
-      // Hash key is collision-free; the legacy key is kept for old lookups
-      // but only written when no other account already holds it.
-      const emailIndexUpdates: Record<string, string> = {
-        [`emailIndex/${emailHashKey(norm)}`]: uid,
+    // Publish indexes with compare-and-set transactions. A writer whose claim
+    // expired can resume after another registration completed; it must never
+    // overwrite the winner's canonical indexes.
+    const published: string[] = []
+    const publish = async (path: string) => {
+      const result = await db.ref(path).transaction(current => current === null || current === uid ? uid : undefined)
+      if (!result.committed) return false
+      published.push(path)
+      return true
+    }
+    const rollback = async () => {
+      for (const path of published) {
+        await db.ref(path).transaction(current => current === uid ? null : current).catch(() => {})
       }
-      if (!legacyIdx.exists()) emailIndexUpdates[`emailIndex/${legacyKey}`] = uid
+      await db.ref(`users/${uid}/auth`).remove().catch(() => {})
+    }
 
+    try {
       await db.ref().update({
         [`users/${uid}/auth`]: {
           uid, username: uname, email: norm, passwordHash, hasPassword: true,
           createdAt: new Date().toISOString(),
         },
-        ...emailIndexUpdates,
-        [`usernameIndex/${uname}`]: uid,
-        ...identityClaim.activeUpdates(),
       })
+
+      const emailHashPath = `emailIndex/${emailHashKey(norm)}`
+      const legacyPath = `emailIndex/${legacyKey}`
+      // Hash key is collision-free; the legacy key is kept for old lookups
+      // but only written when no other account already holds it.
+      const publishedAll = await publish(emailHashPath) && await publish(`usernameIndex/${uname}`)
+      if (publishedAll && !legacyIdx.exists()) await publish(legacyPath)
+      if (!publishedAll || !await identityClaim.activate()) {
+        await rollback()
+        await identityClaim.release().catch(() => {})
+        return NextResponse.json({ success: false, error: 'Email atau username sudah digunakan' }, { status: 409 })
+      }
     } catch (error) {
+      await rollback()
       await identityClaim.release().catch(() => {})
       throw error
     }

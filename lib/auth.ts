@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { NextAuthOptions } from 'next-auth'
 import GoogleProvider from 'next-auth/providers/google'
 import CredentialsProvider from 'next-auth/providers/credentials'
@@ -15,7 +16,11 @@ export async function ensureUserSetup(uid: string, data: {
     const ref  = db.ref(`users/${uid}/profile`)
     const snap = await ref.get()
     if (!snap.exists()) {
-      await ref.set({
+      // Concurrent initializers can both read "missing". Only the transaction
+      // winner may create the profile and defaults; a stale loser must not
+      // reset a profile the user already completed.
+      const setupToken = randomUUID()
+      const created = await ref.transaction(current => current === null ? {
         id: uid,
         email:           data.email  ?? '',
         name:            data.name   ?? '',
@@ -23,8 +28,12 @@ export async function ensureUserSetup(uid: string, data: {
         provider:        'google',
         profileCompleted: false,   // set true after username+password created
         createdAt:       new Date().toISOString(),
-      })
-      await createDefaultCategories(uid)
+        setupToken,
+      } : current)
+      if (created.snapshot.child('setupToken').val() === setupToken) {
+        await createDefaultCategories(uid)
+        await ref.update({ setupToken: null })
+      }
     } else {
       const upd: Record<string, string> = { lastLogin: new Date().toISOString() }
       const profile = snap.val() as { image?: string; avatarPath?: string } | null
@@ -61,7 +70,9 @@ async function createDefaultCategories(uid: string) {
     const key = ref.push().key!
     batch[key] = { ...cat, id: key, userId: uid, createdAt: new Date().toISOString() }
   })
-  await ref.set(batch)
+  // Merge, never replace: a user (or a concurrent initializer) may already
+  // have added custom categories before this writes.
+  await ref.transaction(current => ({ ...(current && typeof current === 'object' ? current : {}), ...batch }))
 }
 
 // ─── NextAuth ─────────────────────────────────────────────────────────────────

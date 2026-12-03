@@ -5,7 +5,7 @@ import { getAdminDatabase, getAdminStorageBucket } from '@/lib/firebase-admin'
 import { acquireFinancialLocks } from '@/lib/financial-lock'
 import type { Transaction } from '@/types'
 import { safeNum } from '@/lib/utils'
-import { isDomainTransaction, isCreditCardPayment } from '@/lib/transaction-rules'
+import { isDomainTransaction, isCreditCardPayment, isCreditCardPurchase } from '@/lib/transaction-rules'
 import { isDatabaseKey } from '@/lib/firebase-key'
 
 export const runtime = 'nodejs'
@@ -61,33 +61,37 @@ export async function DELETE(request: Request) {
           failed.push(id)
           continue
         }
-        if (bucket && tx.attachmentPath?.startsWith(`users/${userId}/transactions/${id}/`)) {
+        const cleanupAttachment = async () => {
+          if (!bucket || !tx.attachmentPath?.startsWith(`users/${userId}/transactions/${id}/`)) return
           try {
             await bucket.file(tx.attachmentPath).delete({ ignoreNotFound: true })
           } catch {
-            // Storage cleanup should not block the transaction delete.
+            // Storage cleanup should not block or undo the transaction delete.
           }
         }
 
+        const isPurchase = isCreditCardPurchase(tx)
         const isCCPayment = (tx.tags || []).includes('credit_card_payment') || tx.categoryId === 'credit_card_payment'
-        if (tx.creditCardId && (tx.type === 'credit_expense' || isCCPayment)) {
+        if (tx.creditCardId && (isPurchase || isCCPayment)) {
           const ccSnap = await db.ref(`users/${userId}/creditCards/${tx.creditCardId}`).get()
           if (ccSnap.exists()) {
             const cc = ccSnap.val() as { used?: number }
             // Deleting an expense refunds the card; deleting a payment restores the debt.
-            const delta = tx.type === 'credit_expense' ? -safeNum(tx.amount) : safeNum(tx.amount)
+            const delta = isPurchase ? -safeNum(tx.amount) : safeNum(tx.amount)
             await db.ref().update({
               [`users/${userId}/transactions/${id}`]: null,
               [`users/${userId}/creditCards/${tx.creditCardId}/used`]: Math.max(0, safeNum(cc.used) + delta),
               [`users/${userId}/creditCards/${tx.creditCardId}/updatedAt`]: new Date().toISOString(),
             })
             deleted++
+            await cleanupAttachment()
             continue
           }
         }
 
         await ref.remove()
         deleted++
+        await cleanupAttachment()
       } catch (error) {
         failed.push(id)
         console.warn(`[bulk delete] gagal ${id}`, error)

@@ -44,7 +44,11 @@ export async function POST(req: Request) {
   try {
     const body = await req.json()
     const { type, amount, categoryId, categoryName, categoryIcon, wallet, walletAccountId, description, frequency, requestId } = body
-    if (!isDatabaseKey(categoryId) || (walletAccountId != null && walletAccountId !== '' && !isDatabaseKey(walletAccountId)))
+    const isCreditCard = body.paymentMethod === 'credit_card'
+    if (body.paymentMethod !== undefined && body.paymentMethod !== 'wallet' && body.paymentMethod !== 'credit_card')
+      return NextResponse.json({ success: false, error: 'Metode pembayaran tidak valid' }, { status: 400 })
+    if (!isDatabaseKey(categoryId) || (walletAccountId != null && walletAccountId !== '' && !isDatabaseKey(walletAccountId)) ||
+        (isCreditCard && !isDatabaseKey(body.creditCardId)))
       return NextResponse.json({ success: false, error: 'ID relasi tidak valid' }, { status: 400 })
 
     if (!type || amount === undefined || !categoryId || !wallet || !description || !frequency) {
@@ -57,8 +61,15 @@ export async function POST(req: Request) {
     const amt = Number(amount)
     if (!Number.isFinite(amt) || amt <= 0)
       return NextResponse.json({ success: false, error: 'Jumlah tidak valid' }, { status: 400 })
+    if (isCreditCard && type !== 'expense')
+      return NextResponse.json({ success: false, error: 'Kartu kredit hanya untuk pengeluaran' }, { status: 400 })
 
     const db = getAdminDatabase()
+    if (isCreditCard) {
+      const cardSnap = await db.ref(`users/${session.user.id}/creditCards/${body.creditCardId}`).get()
+      if (!cardSnap.exists())
+        return NextResponse.json({ success: false, error: 'Kartu kredit tidak ditemukan' }, { status: 400 })
+    }
     const recRef = db.ref(`users/${session.user.id}/recurringTransactions`)
     // Replay-safe: a retry of the same intent (requestId) returns the stored schedule.
     const recKey = requestId
@@ -76,6 +87,11 @@ export async function POST(req: Request) {
       userId: session.user.id,
       type, amount: amt, categoryId, categoryName, categoryIcon,
       wallet, walletAccountId: walletAccountId || null,
+      ...(isCreditCard && {
+        paymentMethod: 'credit_card' as const,
+        creditCardId: body.creditCardId as string,
+        ...(typeof body.creditCardName === 'string' && { creditCardName: body.creditCardName }),
+      }),
       description, frequency, isActive: true,
       nextRunDate: nextRunDate(frequency as RecurringFrequency),
       createdAt: now, updatedAt: now,

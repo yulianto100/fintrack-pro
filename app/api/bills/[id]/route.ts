@@ -66,7 +66,13 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
     if (!releaseLock) return NextResponse.json({ success: false, error: 'Tagihan sedang diproses' }, { status: 409 })
     try {
-      await db.ref(`users/${userId}/bills/${(await params).id}`).update(updates)
+      const billRef = db.ref(`users/${userId}/bills/${(await params).id}`)
+      const billSnap = await billRef.get()
+      if (!billSnap.exists()) return NextResponse.json({ success: false, error: 'Tagihan tidak ditemukan' }, { status: 404 })
+      const bill = billSnap.val() as { isPaid?: boolean; amount?: number }
+      if (bill.isPaid && updates.amount !== undefined && Number(updates.amount) !== Number(bill.amount))
+        return NextResponse.json({ success: false, error: 'Tagihan yang sudah dibayar tidak dapat diubah nominalnya' }, { status: 409 })
+      await billRef.update(updates)
       return NextResponse.json({ success: true })
     } finally {
       await releaseLock().catch(() => {})

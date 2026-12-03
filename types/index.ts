@@ -331,6 +331,9 @@ export interface RecurringTransaction {
   categoryIcon?: string
   wallet: WalletType
   walletAccountId?: string
+  paymentMethod?: 'wallet' | 'credit_card'
+  creditCardId?: string
+  creditCardName?: string
   description: string
   frequency: RecurringFrequency
   nextRunDate: string
