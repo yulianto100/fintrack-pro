@@ -78,6 +78,30 @@ test('14: latest request wins even if an older same-URL poll finishes last', asy
   assert.equal(state[0], 'new');
 });
 
+test('15: failed bulk rows become visible again instead of remaining optimistically hidden', async () => {
+  let hidden; let failedToast = '';
+  const handler = callback('app/(dashboard)/transactions/page.tsx', 'handleBulkDelete', {
+    useCallback: fn => fn, selectedIds: new Set(['ok', 'failed']), exitSelectionMode() {}, toastConfirm: (text, confirm) => confirm(),
+    setOptimisticHiddenIds: value => { hidden = value; }, toast: { success() {}, error: text => { failedToast = text; } }, refetch() {},
+    fetch: async () => ({ ok: true, json: async () => ({ success: true, data: { deleted: 1, failed: ['failed'] } }) }),
+  });
+  handler(); for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert.equal(hidden.has('failed'), false); assert.ok(failedToast);
+});
+
+test('15: recurring setup failure never announces success or closes the retryable form', async () => {
+  const messages = []; let closed = false; const intent = { current: 'same-intent' };
+  const save = callback('components/transactions/TransactionModal.tsx', 'handleSave', {
+    type: 'expense', transferMode: 'internal', getRawAmount: () => 1, categoryId: 'food', isCCPaymentEdit: false, paymentMethod: 'wallet', isEdit: false,
+    creditCards: [], creditCardId: '', setSaving() {}, wallet: 'cash', walletAccountId: '', description: '', date: '2026-12-03', toWallet: 'bank', toWalletAccountId: '', tags: [],
+    addTransaction: async () => ({ id: 'new' }), addRequestIdRef: { current: 'intent' }, attachment: {}, isRecurring: true, recurringFrequency: 'monthly', recurringRequestIdRef: intent,
+    categories: [{ id: 'food', name: 'Food', icon: 'x' }], crypto: { randomUUID: () => 'new-intent' }, onClose() { closed = true; }, toast: { success: m => messages.push(m), error: m => messages.push(m) },
+    fetch: async () => ({ ok: false, json: async () => ({ success: false, error: 'Fixture rejected' }) }),
+  });
+  await save(); assert.equal(closed, false); assert.equal(intent.current, 'same-intent');
+  assert.ok(messages.includes('Fixture rejected')); assert.ok(!messages.some(m => m.includes('dibuat')));
+});
+
 test('6: transaction editor sends explicit null for cleared wallet IDs', async () => {
   let sent;
   const save = callback('components/transactions/TransactionModal.tsx', 'handleSave', {

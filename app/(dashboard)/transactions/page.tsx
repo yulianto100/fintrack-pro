@@ -263,7 +263,10 @@ export default function TransactionsPage() {
           if (!json.success) throw new Error(json.error || 'Gagal hapus')
 
           const deleted = typeof json.data?.deleted === 'number' ? json.data.deleted : ids.length
-          toast.success(`${deleted} transaksi dihapus ✓`)
+          const failed: string[] = Array.isArray(json.data?.failed) ? json.data.failed : []
+          setOptimisticHiddenIds(new Set(ids.filter(id => !failed.includes(id))))
+          if (deleted > 0) toast.success(`${deleted} transaksi dihapus ✓`)
+          if (failed.length) toast.error(`${failed.length} transaksi tidak dihapus`)
           refetch()
         } catch (err: unknown) {
           setOptimisticHiddenIds(new Set())

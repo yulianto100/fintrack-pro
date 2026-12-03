@@ -507,7 +507,7 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
       // Save recurring transaction if toggled
       if (!isEdit && isRecurring && type !== 'transfer' && categoryId) {
         const cat = categories.find((c) => c.id === categoryId)
-        await fetch('/api/recurring-transactions', {
+        const recurringResponse = await fetch('/api/recurring-transactions', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -519,6 +519,11 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
             requestId: recurringRequestIdRef.current,
           }),
         })
+        const recurringResult = await recurringResponse.json()
+        if (!recurringResponse.ok || !recurringResult.success) {
+          toast.error(recurringResult.error || 'Transaksi tersimpan, tetapi jadwal berulang belum dibuat')
+          return
+        }
         recurringRequestIdRef.current = crypto.randomUUID()
         toast.success('Transaksi berulang dibuat! 🔁')
       }
