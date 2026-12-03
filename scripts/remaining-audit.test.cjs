@@ -1,0 +1,40 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const ts = require('typescript');
+const { Database, load, userId, request, params } = require('./route-fixture.cjs');
+const p = rel => `users/${userId}/${rel}`;
+function callback(file, name, context) {
+  const ast = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let found;
+  function visit(node) { if (ts.isVariableDeclaration(node) && node.name.getText(ast) === name) found = node.initializer; ts.forEachChild(node, visit); }
+  visit(ast); assert.ok(found, `${file}: ${name}`);
+  return vm.runInNewContext(ts.transpileModule(found.getText(ast), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+}
+const route = (file, db, globals = {}, extra = {}) => load(file, db, { '@/lib/financial-lock': load('lib/financial-lock.ts', db), ...extra }, globals);
+const tx = (id, type, amount, extra = {}) => ({ id, userId, type, amount, wallet: 'cash', date: '2026-12-03', categoryId: 'food', ...extra });
+function walletFixture() { return new Database({ locks: {}, transactions: { fund: tx('fund', 'income', 100), old: tx('old', 'income', 20, { wallet: 'bank', walletAccountId: 'bank' }) }, walletAccounts: { bank: { id: 'bank', type: 'bank', openingBalance: 0, balance: 20 }, second: { id: 'second', type: 'bank', openingBalance: 0, balance: 0 } } }); }
+
+test('6: transaction editor sends explicit null for cleared wallet IDs', async () => {
+  let sent;
+  const save = callback('components/transactions/TransactionModal.tsx', 'handleSave', {
+    type: 'income', transferMode: 'internal', getRawAmount: () => 20, categoryId: 'food', isCCPaymentEdit: false, paymentMethod: 'wallet', isEdit: true,
+    transaction: { id: 'old' }, creditCards: [], creditCardId: '', setSaving() {}, wallet: 'cash', walletAccountId: '', description: '', date: '2026-12-03', toWallet: 'bank', toWalletAccountId: '', tags: [],
+    updateTransaction: async (id, data) => { sent = JSON.parse(JSON.stringify(data)); return { id }; }, attachment: {}, isRecurring: false, onClose() {}, toast: { error() {} },
+  });
+  await save(); assert.equal(sent.walletAccountId, null); assert.equal(sent.toWalletAccountId, null);
+});
+
+test('6: income account moves validate effective pair and preserve omitted partial fields', async () => {
+  const db = walletFixture(); const handler = route('app/api/transactions/[id]/route.ts', db);
+  const before = JSON.stringify(db.data.users);
+  assert.equal((await handler.PATCH(request({ wallet: 'cash' }), params('old'))).status, 400);
+  assert.equal(JSON.stringify(db.data.users), before);
+  assert.equal((await handler.PATCH(request({ description: 'Renamed' }), params('old'))).status, 200);
+  assert.equal(db.get(p('transactions/old/walletAccountId')), 'bank');
+  assert.equal((await handler.PATCH(request({ wallet: 'cash', walletAccountId: null }), params('old'))).status, 200);
+  const { calculateWalletBalance } = load('lib/wallet-balance.ts', db);
+  const rows = Object.values(db.get(p('transactions')));
+  assert.equal(calculateWalletBalance(rows, 'cash'), 120); assert.equal(calculateWalletBalance(rows, 'bank', 'bank'), 0);
+});

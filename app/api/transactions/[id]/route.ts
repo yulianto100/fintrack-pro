@@ -112,6 +112,16 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       updatePayload.creditCardId = body.creditCardId
     if (typeof body.creditCardName === 'string') updatePayload.creditCardName = body.creditCardName
 
+    const effective = { ...original, ...updatePayload }
+    if (!isCreditCardEdit) {
+      for (const [accountId, wallet] of [[effective.walletAccountId, effective.wallet], [effective.toWalletAccountId, effective.toWallet]]) {
+        if (!accountId) continue
+        const account = await db.ref(`users/${userId}/walletAccounts/${accountId}`).get()
+        if (!account.exists() || account.val().type !== wallet)
+          return NextResponse.json({ success: false, error: 'Akun wallet tidak sesuai tipe wallet' }, { status: 400 })
+      }
+    }
+
     // ── BALANCE VALIDATION (same contract as POST) ────────────────────────────
     // Editing the amount (or the funding account) can push a wallet negative.
     // POST rejects that with "Saldo tidak cukup", but PATCH skipped the check —
