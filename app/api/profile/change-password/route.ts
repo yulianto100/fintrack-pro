@@ -37,13 +37,14 @@ export async function POST(request: Request) {
     if (!await consumeRateLimit('password-change', userId, 10))
       return NextResponse.json({ success: false, error: 'Terlalu banyak percobaan, coba lagi dalam 15 menit' }, { status: 429 })
     const db       = getAdminDatabase()
-    const authSnap = await db.ref(`users/${userId}/auth`).get()
+    const authRef = db.ref(`users/${userId}/auth`)
+    const authSnap = await authRef.get()
 
     // auth node might not exist for pure Google users who never set a password
     if (!authSnap.exists())
       return NextResponse.json({ success: false, error: 'Akun ini belum memiliki password. Gunakan Set Password.' }, { status: 400 })
 
-    const auth = authSnap.val() as { passwordHash?: string }
+    const auth = authSnap.val() as { passwordHash?: string; sessionVersion?: number }
     if (!auth.passwordHash)
       return NextResponse.json({ success: false, error: 'Akun ini belum memiliki password. Gunakan Set Password.' }, { status: 400 })
 
@@ -52,9 +53,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'Password saat ini salah' }, { status: 400 })
 
     const newHash = await bcrypt.hash(newPassword, 12)
-    await db.ref(`users/${userId}/auth`).update({
-      passwordHash: newHash, sessionVersion: Date.now(), updatedAt: new Date().toISOString(),
+    const version = Number(auth.sessionVersion || 0)
+    const result = await authRef.transaction((current) => {
+      if (current === null) return current
+      if (current.passwordHash !== auth.passwordHash || Number(current.sessionVersion || 0) !== version) return undefined
+      return { ...current, passwordHash: newHash, sessionVersion: Math.max(Date.now(), version + 1), updatedAt: new Date().toISOString() }
     })
+    if (!result.committed || !result.snapshot.exists())
+      return NextResponse.json({ success: false, error: 'Kredensial berubah; login ulang sebelum mengubah password' }, { status: 409 })
 
     return NextResponse.json({ success: true })
   } catch (err) {

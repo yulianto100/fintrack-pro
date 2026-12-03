@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test:regression": "node --test scripts/regression-contract.test.mjs scripts/audit-fixes.test.cjs scripts/deposit-payout.test.cjs scripts/legacy-payout.test.cjs scripts/financial-backup.test.cjs scripts/database-key.test.cjs",
+    "test:regression": "node --test scripts/regression-contract.test.mjs scripts/audit-fixes.test.cjs scripts/deposit-payout.test.cjs scripts/legacy-payout.test.cjs scripts/financial-backup.test.cjs scripts/database-key.test.cjs scripts/password-rotation.test.cjs",
     "setup": "node scripts/setup-env.mjs",
     "doctor": "node scripts/doctor.mjs"
   },
