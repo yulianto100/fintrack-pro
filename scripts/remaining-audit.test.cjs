@@ -12,6 +12,11 @@ function callback(file, name, context) {
   visit(ast); assert.ok(found, `${file}: ${name}`);
   return vm.runInNewContext(ts.transpileModule(found.getText(ast), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
 }
+function declarations(file, names, context) {
+  const ast = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const code = ast.statements.filter(n => ts.isFunctionDeclaration(n) && names.includes(n.name?.text)).map(n => n.getFullText(ast)).join('\n');
+  return vm.runInNewContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + '\n({' + names.join(',') + '})', context);
+}
 const route = (file, db, globals = {}, extra = {}) => load(file, db, { '@/lib/financial-lock': load('lib/financial-lock.ts', db), ...extra }, globals);
 const tx = (id, type, amount, extra = {}) => ({ id, userId, type, amount, wallet: 'cash', date: '2026-12-03', categoryId: 'food', ...extra });
 function walletFixture() { return new Database({ locks: {}, transactions: { fund: tx('fund', 'income', 100), old: tx('old', 'income', 20, { wallet: 'bank', walletAccountId: 'bank' }) }, walletAccounts: { bank: { id: 'bank', type: 'bank', openingBalance: 0, balance: 20 }, second: { id: 'second', type: 'bank', openingBalance: 0, balance: 0 } } }); }
@@ -141,6 +146,15 @@ test('17: bill payment records WIB date at UTC month boundary', async () => {
   const db = new Database({ locks: {}, transactions: { fund: tx('fund', 'income', 100) }, bills: { bill: { id: 'bill', name: 'Fixture', amount: 1, dueDate: '2027-01-01', isPaid: false } } });
   const result = await route('app/api/bills/[id]/pay/route.ts', db, { Date: Clock }).POST(request({ wallet: 'cash' }), params('bill'));
   assert.equal(result.status, 200); assert.equal(result.data.data.transaction.date, '2027-01-01'); assert.equal(db.get(p('bills/bill/paidDate')), '2027-01-01');
+});
+
+test('13: received loan repayment is positive in account summary and transaction list', () => {
+  const rules = load('lib/transaction-rules.ts', new Database({}));
+  const row = tx('repayment', 'loan_repayment', 50, { wallet: 'bank', walletAccountId: 'bank', date: new Date().toISOString().slice(0, 10) });
+  const { getWalletMonthlySummary } = declarations('app/(dashboard)/akun/page.tsx', ['isCurrentMonth', 'getWalletMonthlySummary'], { Date, Map, safeNumber: Number, ...rules });
+  const summary = getWalletMonthlySummary([row], 'bank'); assert.equal(summary.income, 50); assert.equal(summary.expense, 0); assert.equal(summary.net, 50);
+  const { getTransactionTone } = declarations('components/account/AccountTransactionList.tsx', ['isInvestmentTransaction', 'getTransactionTone'], { ...rules, ArrowLeftRight: {}, TrendingUp: {}, ArrowDownLeft: {}, ArrowUpRight: {} });
+  assert.equal(getTransactionTone(row, 'bank').name, 'income');
 });
 
 test('6: transaction editor sends explicit null for cleared wallet IDs', async () => {

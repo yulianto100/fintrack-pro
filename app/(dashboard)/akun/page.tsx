@@ -52,6 +52,7 @@ import {
 import type { UnifiedAccount, AccountType } from '@/types/account'
 import { calcAccountSummary } from '@/types/account'
 import type { CreditCard, Transaction, WalletAccount } from '@/types'
+import { isIncomeForWalletBalance } from '@/lib/transaction-rules'
 
 // â”€â”€ Provider logo map (same as AccountItem) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 function safeNumber(value: unknown): number {
@@ -115,7 +116,8 @@ function getWalletMonthlySummary(transactions: Transaction[], accountId: string)
     if (!fromThisAccount && !toThisAccount) return
 
     const category = tx.categoryName || (tx.type === 'transfer' ? 'Transfer' : tx.type === 'income' ? 'Pemasukan' : 'Pengeluaran')
-    const isIncoming = tx.type === 'income' || (tx.type === 'transfer' && toThisAccount && !fromThisAccount)
+    if (tx.type === 'transfer' && fromThisAccount && toThisAccount) return
+    const isIncoming = isIncomeForWalletBalance(tx) || (tx.type === 'transfer' && toThisAccount && !fromThisAccount)
 
     summary.count += 1
     bump(countByCategory, category)

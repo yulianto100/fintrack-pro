@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { useApiList } from '@/hooks/useApiData'
 import type { Transaction } from '@/types'
+import { isIncomeForWalletBalance } from '@/lib/transaction-rules'
 import { SkeletonRow } from '@/components/shared/Skeleton'
 
 interface Props {
@@ -58,7 +59,7 @@ function getTransactionTone(tx: Transaction, accountId: string): TransactionTone
   const isTransfer = tx.type === 'transfer'
   const fromThisAccount = tx.walletAccountId === accountId
   const toThisAccount = tx.toWalletAccountId === accountId
-  const incoming = tx.type === 'income' || (isTransfer && toThisAccount && !fromThisAccount)
+  const incoming = isIncomeForWalletBalance(tx) || (isTransfer && toThisAccount && !fromThisAccount)
 
   if (isTransfer) {
     return {
