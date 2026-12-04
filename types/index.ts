@@ -41,6 +41,9 @@ export interface Transaction {
   attachmentPath?: string
   attachmentType?: 'image' | 'pdf'
   attachmentSize?: number
+  splitGroupId?: string
+  splitIndex?: number
+  splitCount?: number
   // Credit card payment fields
   paymentMethod?:  'wallet' | 'credit_card'
   creditCardId?:   string

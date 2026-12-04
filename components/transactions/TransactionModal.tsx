@@ -85,6 +85,8 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
     transaction?.amount ? parseInt(transaction.amount.toString(), 10).toLocaleString('id-ID') : ''
   )
   const [categoryId,  setCategoryId ] = useState(transaction?.categoryId || '')
+  const [splitEnabled, setSplitEnabled] = useState(false)
+  const [splitParts, setSplitParts] = useState([{ categoryId: '', amount: '' }, { categoryId: '', amount: '' }])
   const [description, setDescription] = useState(transaction?.description || '')
   const [date,        setDate       ] = useState(transaction?.date || todayDateKey())
   const [saving,      setSaving     ] = useState(false)
@@ -182,6 +184,9 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
     setAmount(parseInt(numeric, 10).toLocaleString('id-ID'))
   }
   const getRawAmount = () => parseFloat(amount.replace(/\./g, '').replace(',', '.')) || 0
+  const isSplit = !isEdit && type === 'expense' && splitEnabled
+  const splitPayload = splitParts.map(part => ({ categoryId: part.categoryId, amount: Number(part.amount) }))
+  const splitTotal = splitPayload.reduce((sum, part) => sum + part.amount, 0)
   // shortcut: advisory check uses loaded history; chat/import and cross-device races need a server check if expanded.
   const duplicate = !isEdit ? findDuplicateTransaction(allTransactions, {
     type, amount: getRawAmount(), date, description, wallet, walletAccountId,
@@ -432,7 +437,10 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
 
     const raw = getRawAmount()
     if (!raw || raw <= 0) { toast.error('Masukkan jumlah yang valid'); return }
-    if (!categoryId && type !== 'transfer') { toast.error('Pilih kategori'); return }
+    if (!categoryId && type !== 'transfer' && !isSplit) { toast.error('Pilih kategori'); return }
+    if (isSplit && (isRecurring || splitPayload.some(part => !part.categoryId || !Number.isSafeInteger(part.amount) || part.amount <= 0) || splitTotal !== raw)) {
+      toast.error('Isi kategori dan nominal tiap bagian; total split harus sama, tanpa pengulangan.'); return
+    }
     if (!isEdit && duplicate && !duplicateAcknowledged) {
       toast.error('Ada transaksi mirip. Periksa peringatan sebelum menyimpan.'); return
     }
@@ -491,7 +499,8 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
         // ── Regular expense / income / transfer ────────────────────────────────
         : {
             type, amount: raw,
-            categoryId:        categoryId || 'transfer',
+            categoryId:        isSplit ? splitPayload[0].categoryId : categoryId || 'transfer',
+            ...(isSplit && { splits: splitPayload }),
             description:       description ? capitalizeWords(description) : '',
             date, wallet,
             toWallet:          type === 'transfer' ? toWallet           : undefined,
@@ -515,7 +524,7 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
       }
 
       // Learn category mapping from description if user selected a category
-      if (!isEdit && description && categoryId && type !== 'transfer') {
+      if (!isEdit && !isSplit && description && categoryId && type !== 'transfer') {
         const catName = categories.find((c) => c.id === categoryId)?.name
         if (catName) learnCategoryMapping(description.toLowerCase().split(' ')[0], catName)
       }
@@ -1205,7 +1214,7 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
             </div>
 
             {/* Recurring toggle — only for income/expense, not edit mode */}
-            {!isEdit && type !== 'transfer' && (
+            {!isEdit && !isSplit && type !== 'transfer' && (
               <div className="rounded-2xl p-4" style={{ background: isRecurring ? 'rgba(34,197,94,0.07)' : 'var(--surface-subtle)', border: `1px solid ${isRecurring ? 'rgba(34,197,94,0.25)' : 'var(--border)'}` }}>
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -1269,6 +1278,37 @@ export function TransactionModal({ transaction, defaultType = 'expense', onClose
                 ) : null}
               </div>
             )}
+
+            {!isEdit && type === 'expense' && (
+              <div className="rounded-2xl p-3 space-y-3" style={{ border: '1px solid var(--border)' }}>
+                <label className="flex items-center gap-3 text-sm font-semibold">
+                  <input type="checkbox" checked={splitEnabled} onChange={event => { setSplitEnabled(event.target.checked); if (event.target.checked) setIsRecurring(false) }} />
+                  Bagi pembayaran ke beberapa kategori
+                </label>
+                {isSplit && (
+                  <>
+                    <p className="text-xs mb-0">Dibuat sebagai {splitParts.length} catatan dalam satu penyimpanan. Edit/hapus per bagian; struk hanya di bagian pertama. Tidak mendukung transaksi berulang.</p>
+                    {splitParts.map((part, index) => (
+                      <div key={index} className="space-y-2">
+                        <label className="block text-xs">Kategori bagian {index + 1}
+                          <select className="input-glass mt-1" value={part.categoryId} onChange={event => setSplitParts(parts => parts.map((value, i) => i === index ? { ...value, categoryId: event.target.value } : value))}>
+                            <option value="">Pilih kategori</option>
+                            {categories.filter(cat => cat.type === 'expense').map(cat => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
+                          </select>
+                        </label>
+                        <label className="block text-xs">Nominal bagian {index + 1} (Rp)
+                          <input type="number" min="1" step="1" className="input-glass mt-1" value={part.amount} onChange={event => setSplitParts(parts => parts.map((value, i) => i === index ? { ...value, amount: event.target.value } : value))} />
+                        </label>
+                        {splitParts.length > 2 && <button type="button" className="text-xs py-2" onClick={() => setSplitParts(parts => parts.filter((_, i) => i !== index))}>Hapus bagian {index + 1}</button>}
+                      </div>
+                    ))}
+                    {splitParts.length < 10 && <button type="button" className="btn-ghost w-full" onClick={() => setSplitParts(parts => [...parts, { categoryId: '', amount: '' }])}>Tambah bagian</button>}
+                    <div role="status" className="text-sm">Total bagian: {formatCurrency(splitTotal)} / {formatCurrency(getRawAmount())}</div>
+                  </>
+                )}
+              </div>
+            )}
+            {isEdit && transaction?.splitGroupId && <p className="text-xs">Bagian {transaction.splitIndex}/{transaction.splitCount} dari pembayaran split. Perubahan hanya berlaku pada bagian ini.</p>}
 
             {/* Save button */}
             <button

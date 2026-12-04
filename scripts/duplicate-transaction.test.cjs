@@ -54,7 +54,7 @@ for (const acknowledged of [false, true]) test(`save ${acknowledged ? 'continues
   const createdTransactionIdRef = { current: '' };
   const save = saveHandler({
     type: 'expense', transferMode: 'internal', getRawAmount: () => 25000, categoryId: 'food',
-    isEdit: false, duplicate: stored, duplicateAcknowledged: acknowledged,
+    isEdit: false, isSplit: false, duplicate: stored, duplicateAcknowledged: acknowledged,
     isCCPaymentEdit: false, paymentMethod: 'wallet', creditCards: [], creditCardId: '',
     wallet: 'cash', walletAccountId: '', toWallet: 'bank', toWalletAccountId: '',
     description: 'Kopi Pagi', date: '2026-12-03', tags: [], capitalizeWords: s => s,

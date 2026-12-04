@@ -182,7 +182,7 @@ test('transaction modal sends credit-card fields to the recurring schedule', asy
   let sent;
   const save = callback('components/transactions/TransactionModal.tsx', 'handleSave', {
     type: 'expense', transferMode: 'internal', getRawAmount: () => 10, categoryId: 'food', isCCPaymentEdit: false,
-    paymentMethod: 'credit_card', isEdit: false, creditCards: [{ id: 'card', name: 'Fixture card', limit: 1000, used: 0 }],
+    paymentMethod: 'credit_card', isEdit: false, isSplit: false, creditCards: [{ id: 'card', name: 'Fixture card', limit: 1000, used: 0 }],
     creditCardId: 'card', setSaving() {}, wallet: 'cash', walletAccountId: '', description: 'Subscription', date: '2026-12-03',
     toWallet: 'bank', toWalletAccountId: '', tags: [], categories: [{ id: 'food', name: 'Food', icon: 'x' }],
     addRequestIdRef: { current: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' },

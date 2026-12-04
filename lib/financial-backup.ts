@@ -5,7 +5,7 @@ const NODES = ['walletAccounts', 'creditCards', 'categories', 'transactions', 'p
   'bills', 'budgets', 'goals', 'recurringTransactions', 'netWorthHistory', 'financialRequests',
   'importFingerprints', 'importLogs', 'notifications', 'notificationIndex'] as const
 const PORTFOLIO = ['deposits', 'sbn', 'gold', 'stocks', 'reksadana']
-const REQUESTS = ['external-transfer', 'investment-purchases', 'investment-sales', 'payout-reviews']
+const REQUESTS = ['external-transfer', 'investment-purchases', 'investment-sales', 'payout-reviews', 'transaction-splits']
 type RecordData = Record<string, unknown>
 export type FinancialData = Record<string, RecordData>
 export interface FinancialBackup {
@@ -49,7 +49,9 @@ function financialData(user: unknown): FinancialData {
   const data: FinancialData = {}
   for (const node of NODES) data[node] = map(source[node])
   data.portfolio = Object.fromEntries(PORTFOLIO.map(scope => [scope, map(data.portfolio[scope])]))
-  data.financialRequests = Object.fromEntries(REQUESTS.map(scope => [scope, map(data.financialRequests[scope])]))
+  data.financialRequests = Object.fromEntries(REQUESTS
+    .filter(scope => scope !== 'transaction-splits' || data.financialRequests[scope] !== undefined)
+    .map(scope => [scope, map(data.financialRequests[scope])]))
   return JSON.parse(canonical(data)) as FinancialData
 }
 function recordGroups(data: FinancialData): Array<[string, RecordData]> {

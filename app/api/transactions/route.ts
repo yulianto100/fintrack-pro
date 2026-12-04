@@ -209,6 +209,23 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: 'Akun asal dan tujuan tidak boleh sama' }, { status: 400 })
 
     const db = getAdminDatabase()
+    const splitInput = body.splits
+    const splitRows: Array<{ categoryId: string; amount: number; categoryName: string; categoryIcon: string }> = []
+    if (splitInput !== undefined) {
+      if (type !== 'expense' || !requestId || !Number.isSafeInteger(amt) ||
+          !Array.isArray(splitInput) || splitInput.length < 2 || splitInput.length > 10 ||
+          splitInput.some(part => !part || !isDatabaseKey(part.categoryId) ||
+            typeof part.amount !== 'number' || !Number.isSafeInteger(part.amount) || part.amount <= 0) ||
+          splitInput.reduce((sum, part) => sum + part.amount, 0) !== amt)
+        return NextResponse.json({ success: false, error: 'Split harus 2–10 bagian rupiah utuh dengan total sama persis' }, { status: 400 })
+      for (const part of splitInput) {
+        const category = await db.ref(`users/${userId}/categories/${part.categoryId}`).get()
+        if (!category.exists() || category.val().type !== 'expense' || hasCreditCardPaymentMarker(part))
+          return NextResponse.json({ success: false, error: 'Kategori split tidak valid' }, { status: 400 })
+        splitRows.push({ categoryId: part.categoryId, amount: part.amount,
+          categoryName: category.val().name || '', categoryIcon: category.val().icon || '' })
+      }
+    }
     const needsBalanceCheck = (type === 'expense' || type === 'transfer') && !isCreditCardExpense
     const releaseLock = await acquireFinancialLocks(db, userId, ['ledger'])
     if (!releaseLock)
@@ -219,6 +236,8 @@ export async function POST(request: Request) {
       ? `tx_${createHash('sha256').update(`${userId}\0${requestId}`).digest('hex').slice(0, 40)}`
       : null
     if (txHash) {
+      const splitReceipt = await db.ref(`users/${userId}/financialRequests/transaction-splits/${txHash}`).get()
+      if (splitReceipt.exists()) return NextResponse.json({ success: true, data: splitReceipt.val().first, splitIds: splitReceipt.val().ids }, { status: 201 })
       const receipt = await db.ref(`users/${userId}/transactions/${txHash}`).get()
       if (receipt.exists()) return NextResponse.json({ success: true, data: receipt.val() }, { status: 201 })
     }
@@ -319,8 +338,14 @@ export async function POST(request: Request) {
       updatedAt:   now,
     }
 
-    const updates: Record<string, unknown> = {
-      [`users/${userId}/transactions/${newRef.key}`]: tx,
+    const records: Transaction[] = splitRows.length ? splitRows.map((part, index) => ({
+      ...tx, ...part, id: index === 0 ? tx.id : `${tx.id}_part${index + 1}`,
+      splitGroupId: tx.id, splitIndex: index + 1, splitCount: splitRows.length,
+    })) : [tx]
+    const updates: Record<string, unknown> = {}
+    for (const record of records) updates[`users/${userId}/transactions/${record.id}`] = record
+    if (splitRows.length) updates[`users/${userId}/financialRequests/transaction-splits/${tx.id}`] = {
+      first: records[0], ids: records.map(record => record.id), createdAt: now,
     }
 
     // ── UPDATE CREDIT CARD USED AMOUNT ──────────────────────────────────────
@@ -333,11 +358,11 @@ export async function POST(request: Request) {
     await db.ref().update(updates)
 
     // Fire-and-forget: don't block the response for budget notifications
-    persistBudgetUsageNotification(db, userId, tx).catch((err) => {
+    for (const record of records) persistBudgetUsageNotification(db, userId, record).catch((err) => {
       console.warn('[budget notification persist]', err)
     })
 
-      return NextResponse.json({ success: true, data: tx }, { status: 201 })
+      return NextResponse.json({ success: true, data: records[0], ...(splitRows.length && { splitIds: records.map(record => record.id) }) }, { status: 201 })
     } finally {
       await releaseLock().catch(() => {})
     }

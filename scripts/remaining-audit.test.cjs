@@ -98,7 +98,7 @@ test('15: recurring setup failure never announces success or closes the retryabl
   const messages = []; let closed = false; const intent = { current: 'same-intent' };
   const save = callback('components/transactions/TransactionModal.tsx', 'handleSave', {
     type: 'expense', transferMode: 'internal', getRawAmount: () => 1, categoryId: 'food', isCCPaymentEdit: false, paymentMethod: 'wallet', isEdit: false,
-    duplicate: undefined, duplicateAcknowledged: false, createdTransactionIdRef: { current: '' },
+    isSplit: false, duplicate: undefined, duplicateAcknowledged: false, createdTransactionIdRef: { current: '' },
     creditCards: [], creditCardId: '', setSaving() {}, wallet: 'cash', walletAccountId: '', description: '', date: '2026-12-03', toWallet: 'bank', toWalletAccountId: '', tags: [],
     addTransaction: async () => ({ id: 'new' }), addRequestIdRef: { current: 'intent' }, attachment: {}, isRecurring: true, recurringFrequency: 'monthly', recurringRequestIdRef: intent,
     categories: [{ id: 'food', name: 'Food', icon: 'x' }], crypto: { randomUUID: () => 'new-intent' }, onClose() { closed = true; }, toast: { success: m => messages.push(m), error: m => messages.push(m) },
@@ -235,7 +235,7 @@ test('15 review: protected bulk recategorization reports failures without a zero
 test('6: transaction editor sends explicit null for cleared wallet IDs', async () => {
   let sent;
   const save = callback('components/transactions/TransactionModal.tsx', 'handleSave', {
-    type: 'income', transferMode: 'internal', getRawAmount: () => 20, categoryId: 'food', isCCPaymentEdit: false, paymentMethod: 'wallet', isEdit: true,
+    type: 'income', transferMode: 'internal', getRawAmount: () => 20, categoryId: 'food', isCCPaymentEdit: false, paymentMethod: 'wallet', isEdit: true, isSplit: false,
     transaction: { id: 'old' }, creditCards: [], creditCardId: '', setSaving() {}, wallet: 'cash', walletAccountId: '', description: '', date: '2026-12-03', toWallet: 'bank', toWalletAccountId: '', tags: [],
     updateTransaction: async (id, data) => { sent = JSON.parse(JSON.stringify(data)); return { id }; }, attachment: {}, isRecurring: false, onClose() {}, toast: { error() {} },
   });

@@ -98,7 +98,7 @@ function getTransactionSubtitle(t: Transaction) {
   const category = t.categoryName || getTransactionMethodLabel(t) || (t.type === 'transfer' ? 'Transfer' : 'Lainnya')
   const source = getSourceLabel(t)
 
-  return [category, source].filter(Boolean).join(' · ')
+  return [category, source, t.splitGroupId ? `Split ${t.splitIndex}/${t.splitCount}` : ''].filter(Boolean).join(' · ')
 }
 
 function getAmountMeta(t: Transaction) {
