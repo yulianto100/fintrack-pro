@@ -36,6 +36,34 @@ for (const scope of ['stocks', 'gold', 'deposits', 'sbn', 'reksadana']) test(`7:
   assert.equal(db.get(p(`portfolio/${scope}/asset`)), undefined);
 });
 
+test('dashboard wallet update refreshes account balances immediately and removes its listener on cleanup', async () => {
+  const file = 'app/(dashboard)/page.tsx';
+  const ast = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let effect;
+  function visit(node) {
+    if (ts.isCallExpression(node) && node.expression.getText(ast) === 'useEffect' &&
+        node.getText(ast).includes("window.addEventListener('fintrack:wallet-updated'")) effect = node.arguments[0];
+    ts.forEachChild(node, visit);
+  }
+  visit(ast); assert.ok(effect);
+  const db = new Database({ walletAccounts: { bank: { id: 'bank', type: 'bank', balance: 1000, openingBalance: 1000 } },
+    transactions: { expense: tx('expense', 'expense', 200, { wallet: 'bank', walletAccountId: 'bank' }) } });
+  const before = JSON.stringify(db.data);
+  let listener, txReads = 0, balance = 1000; const requests = [];
+  const run = vm.runInNewContext(ts.transpileModule(effect.getText(ast), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, {
+    window: {
+      addEventListener(name, fn) { assert.equal(name, 'fintrack:wallet-updated'); listener = fn; },
+      removeEventListener(name, fn) { assert.equal(name, 'fintrack:wallet-updated'); assert.equal(fn, listener); listener = null; },
+    },
+    refetchAllTx() { txReads++; },
+    refetchWalletAccounts() { requests.push(load('app/api/wallet-accounts/route.ts', db).GET({ url: 'https://fixture.invalid/api/wallet-accounts' }).then(result => { balance = result.data.data[0].balance; })); },
+  });
+  const cleanup = run(); listener(); await Promise.all(requests);
+  assert.equal(txReads, 1); assert.equal(balance, 800); assert.equal(requests.length, 1);
+  assert.equal(JSON.stringify(db.data), before);
+  cleanup(); assert.equal(listener, null);
+});
+
 test('8: cron refuses a schedule edited after its snapshot instead of executing stale amount', async () => {
   const schedule = { userId, type: 'expense', amount: 10, wallet: 'cash', categoryId: 'food', categoryName: 'Food', categoryIcon: 'x', description: 'Fixture', frequency: 'monthly', nextRunDate: '2026-12-03', isActive: true };
   const db = new Database({ transactions: { fund: tx('fund', 'income', 100) }, recurringTransactions: { schedule } });

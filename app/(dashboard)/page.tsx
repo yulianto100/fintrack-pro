@@ -151,10 +151,13 @@ export default function DashboardPage() {
   }, [totalWealth, allTx.length, wealthComplete])
 
   useEffect(() => {
-    const handler = () => refetchAllTx()
+    const handler = () => {
+      refetchAllTx()
+      refetchWalletAccounts()
+    }
     window.addEventListener('fintrack:wallet-updated', handler)
     return () => window.removeEventListener('fintrack:wallet-updated', handler)
-  }, [refetchAllTx])
+  }, [refetchAllTx, refetchWalletAccounts])
 
   useEffect(() => {
     if (requestedAction !== 'add') return
