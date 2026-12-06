@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import toast from 'react-hot-toast'
+import { downloadFinancialBackup } from '@/lib/download-backup'
 
 type Preview = { revision: string; conflicts: string[]; missing: number; counts: Record<string, number> }
 
@@ -15,19 +16,16 @@ export function FinancialBackup() {
   async function download() {
     setBusy(true)
     try {
-      const response = await fetch('/api/backup', { cache: 'no-store' })
-      if (!response.ok) {
-        const result = await response.json()
-        throw new Error(result.error || 'Backup gagal dibuat')
-      }
-      const blob = await response.blob()
+      const blob = await downloadFinancialBackup()
       const url = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
       anchor.href = url
       anchor.download = `finuvo-data-keuangan-${new Date().toISOString().slice(0, 10)}.json`
       anchor.click()
       URL.revokeObjectURL(url)
-      toast.success('Backup data keuangan diunduh. Simpan file secara privat.')
+      toast.success(blob.size > 3 * 1024 * 1024
+        ? 'Arsip lengkap diunduh. File di atas 3 MB belum dapat dipulihkan otomatis; simpan secara privat.'
+        : 'Backup data keuangan diunduh. Simpan file secara privat.')
     } catch (error) { toast.error(error instanceof Error ? error.message : 'Backup gagal') }
     finally { setBusy(false) }
   }
@@ -78,7 +76,8 @@ export function FinancialBackup() {
       </p>
       <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
         File berisi data keuangan pribadi, bukan file terenkripsi. Password, sesi, profil login dan file struk/foto
-        di Storage tidak disertakan; struk yang tersimpan langsung di database ikut bila muat. Batas 3 MB.
+        di Storage tidak disertakan; struk yang tersimpan langsung di database ikut utuh. Unduhan maksimal 32 MB;
+        preview/pemulihan otomatis tetap maksimal 3 MB. Arsip lebih besar hanya untuk penyimpanan/pemulihan terkontrol.
         Simpan di tempat aman. Hanya untuk akun asal; rotasi kunci server dapat membuat backup lama tidak dapat diverifikasi.
       </p>
       <button type="button" onClick={download} disabled={busy} className="btn-primary w-full py-3 disabled:opacity-50">

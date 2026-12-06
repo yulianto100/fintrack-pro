@@ -117,13 +117,24 @@ function checkSize(value: unknown) {
   if (Buffer.byteLength(canonical(value), 'utf8') > MAX_BACKUP_BYTES) throw new BackupError('Backup melebihi batas 3 MB; file tidak dipotong sebagian', 413)
 }
 
-export function createFinancialBackup(user: unknown, ownerId: string, secret: string): FinancialBackup {
+function buildFinancialBackup(user: unknown, ownerId: string, secret: string, createdAt: string): FinancialBackup {
   const data = financialData(user)
   canonical(data, ownerId)
-  const payload = { format: 'finuvo-financial-backup' as const, schemaVersion: 1 as const, ownerId, createdAt: new Date().toISOString(), data }
-  const archive = { ...payload, signature: sign(payload, secret) }
+  const payload = { format: 'finuvo-financial-backup' as const, schemaVersion: 1 as const, ownerId, createdAt, data }
+  return { ...payload, signature: sign(payload, secret) }
+}
+
+export function createFinancialBackup(user: unknown, ownerId: string, secret: string): FinancialBackup {
+  const archive = buildFinancialBackup(user, ownerId, secret, new Date().toISOString())
   checkSize(archive)
   return archive
+}
+
+export const MAX_DOWNLOAD_BACKUP_BYTES = 32 * 1024 * 1024
+export function createDownloadBackup(user: unknown, ownerId: string, secret: string, createdAt: string): Buffer {
+  const bytes = Buffer.from(JSON.stringify(buildFinancialBackup(user, ownerId, secret, createdAt)))
+  if (bytes.length > MAX_DOWNLOAD_BACKUP_BYTES) throw new BackupError('Arsip melebihi batas unduhan 32 MB; data tidak dipotong', 413)
+  return bytes
 }
 
 export function verifyFinancialBackup(value: unknown, ownerId: string, secret: string): FinancialBackup {
