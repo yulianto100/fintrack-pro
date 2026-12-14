@@ -4,7 +4,7 @@ export const MAX_BACKUP_BYTES = 3 * 1024 * 1024
 const NODES = ['walletAccounts', 'creditCards', 'categories', 'transactions', 'portfolio', 'loans', 'loanPayments',
   'bills', 'budgets', 'goals', 'recurringTransactions', 'netWorthHistory', 'financialRequests',
   'importFingerprints', 'importLogs', 'notifications', 'notificationIndex'] as const
-const PORTFOLIO = ['deposits', 'sbn', 'gold', 'stocks', 'reksadana']
+const PORTFOLIO = ['deposits', 'sbn', 'gold', 'stocks', 'reksadana', 'currencies']
 const REQUESTS = ['external-transfer', 'investment-purchases', 'investment-sales', 'payout-reviews', 'transaction-splits']
 type RecordData = Record<string, unknown>
 export type FinancialData = Record<string, RecordData>

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { motion } from 'framer-motion'
 import { useSession } from 'next-auth/react'
-import { useApiList } from '@/hooks/useApiData'
+import { useApiData, useApiList } from '@/hooks/useApiData'
 import { useGoldPrices, useStockPrices } from '@/hooks/usePrices'
 import { useBalanceVisibility } from '@/hooks/useBalanceVisibility'
 import { useCountUp } from '@/hooks/useCountUp'
@@ -13,7 +13,7 @@ import { isExpenseForSummary } from '@/lib/transaction-rules'
 import { calculateWalletTotals } from '@/lib/wallet-balance'
 import type {
   Transaction, GoldHolding, StockHolding, Loan,
-  Deposit, BudgetStatus, SBNHolding, ReksadanaHolding, CreditCard,
+  Deposit, BudgetStatus, SBNHolding, ReksadanaHolding, CurrencyHolding, FxRateMap, CreditCard,
 } from '@/types'
 import { QuickAddFAB } from '@/components/transactions/QuickAddFAB'
 import { CreditCardDashboardSection } from '@/components/credit-card/CreditCardDashboardSection'
@@ -49,6 +49,11 @@ export default function DashboardPage() {
   const { data: deposits, refetch: refetchDeposits, loading: depositsLoading, error: depositsError } = useApiList<Deposit>('/api/portfolio/deposits?status=all', { refreshMs: 60000 })
   const { data: sbnList, refetch: refetchSbn, loading: sbnLoading, error: sbnError } = useApiList<SBNHolding>('/api/portfolio/sbn', { refreshMs: 120000 })
   const { data: reksadanaList, refetch: refetchReksadana, loading: fundsLoading, error: fundsError } = useApiList<ReksadanaHolding>('/api/portfolio/reksadana', { refreshMs: 120000 })
+  const { data: currencyHoldings, refetch: refetchCurrencies, loading: currenciesLoading, error: currenciesError } = useApiList<CurrencyHolding>('/api/portfolio/currencies', { refreshMs: 120000 })
+  const { data: fxRates, refetch: refetchFxRates, loading: fxLoading, error: fxError } = useApiData<FxRateMap>(
+    currencyHoldings.length > 0 ? '/api/prices/fx' : null,
+    { refreshMs: 60000 },
+  )
   const { data: budgets, refetch: refetchBudgets } = useApiList<BudgetStatus>('/api/budget', { refreshMs: 60000 })
 
   const stockSymbols = useMemo(() => (stocks || []).map((s) => s.symbol), [stocks])
@@ -63,12 +68,15 @@ export default function DashboardPage() {
     refetchDeposits()
     refetchSbn()
     refetchReksadana()
+    refetchCurrencies()
     refetchBudgets()
-    await Promise.all([refetchGoldPrices(), refetchStockPrices()])
+    await Promise.all([refetchGoldPrices(), refetchStockPrices(), refetchFxRates()])
   }, [
     refetchAllTx,
     refetchBudgets,
+    refetchCurrencies,
     refetchDeposits,
+    refetchFxRates,
     refetchGoldHoldings,
     refetchGoldPrices,
     refetchReksadana,
@@ -122,13 +130,20 @@ export default function DashboardPage() {
     () => reksadanaList.reduce((sum, h) => sum + h.unit * h.currentNAV, 0),
     [reksadanaList],
   )
+  // Missing quote falls back to the purchase rate so a held position is never
+  // dropped from net worth; wealthComplete below blocks the daily snapshot
+  // until every quote is live, so history never records a guess.
+  const currencyValue = useMemo(
+    () => currencyHoldings.reduce((sum, h) => sum + h.amount * (fxRates?.[h.currency]?.rate || h.avgRate || 0), 0),
+    [currencyHoldings, fxRates],
+  )
   // Outstanding card debt is a liability — "net" worth must subtract it.
   const cardDebt = useMemo(
     () => (creditCards || []).reduce((sum, c) => sum + (Number(c.used) || 0), 0),
     [creditCards],
   )
   const receivableValue = useMemo(() => loans.filter((loan) => loan.status !== 'written_off').reduce((sum, loan) => sum + Math.max(0, Number(loan.remainingAmount) || 0), 0), [loans])
-  const totalWealth = walletTotal + goldValue + depositValue + stockValue + sbnValue + reksadanaValue + receivableValue - cardDebt
+  const totalWealth = walletTotal + goldValue + depositValue + stockValue + sbnValue + reksadanaValue + currencyValue + receivableValue - cardDebt
 
   const animatedWealth = useCountUp(totalWealth, 800, !hidden && mounted)
 
@@ -136,10 +151,14 @@ export default function DashboardPage() {
   const prevWealthBase = Math.max(1, totalWealth - monthlyChange)
   const monthlyChangePct = (monthlyChange / prevWealthBase) * 100
 
-  const wealthComplete = ![txLoading, cardsLoading, loansLoading, walletsLoading, goldHoldingsLoading, stocksLoading, depositsLoading, sbnLoading, fundsLoading].some(Boolean) &&
-    ![txError, cardsError, loansError, walletsError, goldHoldingsError, stocksError, depositsError, sbnError, fundsError].some(Boolean) &&
+  const wealthComplete = ![txLoading, cardsLoading, loansLoading, walletsLoading, goldHoldingsLoading, stocksLoading, depositsLoading, sbnLoading, fundsLoading, currenciesLoading].some(Boolean) &&
+    ![txError, cardsError, loansError, walletsError, goldHoldingsError, stocksError, depositsError, sbnError, fundsError, currenciesError].some(Boolean) &&
     stocks.every(h => (stockPrices?.[h.symbol]?.currentPrice || 0) > 0 && !stockPrices[h.symbol]?.isStale) &&
-    goldHoldings.every(h => (goldPrices?.[h.source]?.sellPrice || 0) > 0 && goldPrices?.[h.source]?.isLive)
+    goldHoldings.every(h => (goldPrices?.[h.source]?.sellPrice || 0) > 0 && goldPrices?.[h.source]?.isLive) &&
+    (currencyHoldings.length === 0 || (!fxLoading && !fxError && currencyHoldings.every(h => {
+      const rate = fxRates?.[h.currency]
+      return !!rate && rate.rate > 0 && !rate.isStale
+    })))
   useEffect(() => {
     if (wealthComplete && Number.isFinite(totalWealth)) {
       fetch('/api/net-worth-history', {

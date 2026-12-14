@@ -4,12 +4,12 @@ import { useMemo, useEffect, useState, useCallback, useRef, Suspense } from 'rea
 import { motion, AnimatePresence } from 'framer-motion'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { useApiList } from '@/hooks/useApiData'
+import { useApiData, useApiList } from '@/hooks/useApiData'
 import { useGoldPrices, useStockPrices } from '@/hooks/usePrices'
 import { formatCurrency, formatNumber, formatPercent, parseLotValue, calcProfitLoss } from '@/lib/utils'
 import { useBalanceVisibility } from '@/hooks/useBalanceVisibility'
 import { calculateWalletTotals } from '@/lib/wallet-balance'
-import type { GoldHolding, StockHolding, Deposit, WalletAccount, SBNHolding, ReksadanaHolding, Goal, Transaction } from '@/types'
+import type { GoldHolding, StockHolding, Deposit, WalletAccount, SBNHolding, ReksadanaHolding, CurrencyHolding, FxRateMap, Goal, Transaction } from '@/types'
 import { ArrowRight, RefreshCw, Wifi, WifiOff, Landmark, Wallet, X,
          TrendingUp, TrendingDown, AlertTriangle, CheckCircle2,
          PlusCircle, Target } from 'lucide-react'
@@ -38,6 +38,7 @@ interface PortfolioSummaries {
   deposito:  { pct: number; value: number }
   sbn:       { pct: number; value: number }
   reksadana: { pct: number; pnl: number; value: number }
+  valas:     { pct: number; value: number }
   total:     number
 }
 
@@ -53,6 +54,7 @@ function generatePortfolioInsights(data: PortfolioSummaries): Insight[] {
     { name: 'Deposito', pct: data.deposito.pct },
     { name: 'SBN',      pct: data.sbn.pct      },
     { name: 'Reksadana',pct: data.reksadana.pct},
+    { name: 'Valas',    pct: data.valas.pct    },
   ].find(e => e.pct > 50)
 
   if (dominantEntry) {
@@ -110,7 +112,7 @@ function generatePortfolioInsights(data: PortfolioSummaries): Insight[] {
   }
 
   // Good diversification
-  const activeTypes = [data.gold, data.stock, data.deposito, data.sbn, data.reksadana]
+  const activeTypes = [data.gold, data.stock, data.deposito, data.sbn, data.reksadana, data.valas]
     .filter(a => a.pct > 3).length
   if (activeTypes >= 4 && !dominantEntry) {
     insights.push({
@@ -330,6 +332,11 @@ function PortfolioContent() {
   const { data: deposits, refetch: refetchDeposits } = useApiList<Deposit>('/api/portfolio/deposits?status=all', { refreshMs: 30000 })
   const { data: sbnList, refetch: refetchSbn } = useApiList<SBNHolding>('/api/portfolio/sbn', { refreshMs: 60000 })
   const { data: reksadanaList, refetch: refetchReksadana } = useApiList<ReksadanaHolding>('/api/portfolio/reksadana', { refreshMs: 60000 })
+  const { data: currencyHoldings, refetch: refetchCurrencies } = useApiList<CurrencyHolding>('/api/portfolio/currencies', { refreshMs: 60000 })
+  const { data: fxRates } = useApiData<FxRateMap>(
+    currencyHoldings.length > 0 ? '/api/prices/fx' : null,
+    { refreshMs: 60000 },
+  )
   // Full history — wallet balance cards must not miss rows beyond a 500 window.
   const { data: transactions, refetch: refetchTransactions } = useApiList<Transaction>('/api/transactions?limit=-1', { refreshMs: 15000 })
 
@@ -370,12 +377,14 @@ function PortfolioContent() {
     refetchDeposits()
     refetchSbn()
     refetchReksadana()
+    refetchCurrencies()
     refetchTransactions()
     await Promise.all([refetch(), refetchStockPrices(), fetchWalletAccounts(), fetchGoals()])
   }, [
     fetchGoals,
     fetchWalletAccounts,
     refetch,
+    refetchCurrencies,
     refetchDeposits,
     refetchGoldHoldings,
     refetchReksadana,
@@ -442,8 +451,22 @@ function PortfolioContent() {
     return { totalValue, totalCost, pnl: totalValue - totalCost, count: reksadanaList.length }
   }, [reksadanaList])
 
+  const currencySummary = useMemo(() => {
+    let totalValue = 0, totalCost = 0, missing = 0
+    currencyHoldings.forEach((h) => {
+      // A missing quote falls back to cost basis so net worth never treats
+      // an existing holding as zero; the UI flags the stale/missing rate.
+      const rate = fxRates?.[h.currency]?.rate
+      if (!rate) missing++
+      totalValue += (h.amount || 0) * ((rate ?? h.avgRate) || 0)
+      totalCost  += (h.amount || 0) * (h.avgRate || 0)
+    })
+    return { totalValue, totalCost, pnl: totalValue - totalCost, count: currencyHoldings.length, missing }
+  }, [currencyHoldings, fxRates])
+
   const totalPortfolio = goldSummary.totalValue + stockSummary.totalValue +
-    depositSummary.totalNominal + sbnSummary.totalNominal + reksadanaSummary.totalValue
+    depositSummary.totalNominal + sbnSummary.totalNominal + reksadanaSummary.totalValue +
+    currencySummary.totalValue
 
   // ── New: P&L aggregation ────────────────────────────────────────────────
   const totalPnL = useMemo(() => {
@@ -452,13 +475,14 @@ function PortfolioContent() {
     const depositPnL = depositSummary.totalFinalValue - depositSummary.totalNominal
     const sbnPnL     = sbnSummary.totalNetReturn
     const rdPnL      = reksadanaSummary.pnl
-    return goldPnL + stockPnL + depositPnL + sbnPnL + rdPnL
-  }, [goldSummary, stockSummary, depositSummary, sbnSummary, reksadanaSummary])
+    const fxPnL      = currencySummary.pnl
+    return goldPnL + stockPnL + depositPnL + sbnPnL + rdPnL + fxPnL
+  }, [goldSummary, stockSummary, depositSummary, sbnSummary, reksadanaSummary, currencySummary])
 
   const totalCost = useMemo(() =>
     goldSummary.totalCost + stockSummary.totalCost + depositSummary.totalNominal +
-    sbnSummary.totalNominal + reksadanaSummary.totalCost,
-  [goldSummary, stockSummary, depositSummary, sbnSummary, reksadanaSummary])
+    sbnSummary.totalNominal + reksadanaSummary.totalCost + currencySummary.totalCost,
+  [goldSummary, stockSummary, depositSummary, sbnSummary, reksadanaSummary, currencySummary])
 
   const totalPnLPct = totalCost > 0 ? (totalPnL / totalCost) * 100 : 0
 
@@ -496,7 +520,17 @@ function PortfolioContent() {
       metaColor: reksadanaSummary.pnl >= 0 ? 'var(--accent)' : 'var(--red)',
       pct: totalPortfolio > 0 ? (reksadanaSummary.totalValue / totalPortfolio) * 100 : 0,
       pnl: reksadanaSummary.pnl },
-  ], [goldSummary, goldPrices?.antam, stockSummary, stocks.length, depositSummary, totalPortfolio, sbnSummary, reksadanaSummary])
+    { href: '/portfolio/valas',     icon: '💱', title: 'Valas',      color: '#f59e0b',
+      subtitle: `${currencySummary.count} posisi`, value: currencySummary.totalValue,
+      meta: currencySummary.count === 0
+        ? 'Belum ada valas'
+        : currencySummary.missing > 0
+          ? 'Kurs belum tersedia'
+          : `${currencySummary.pnl >= 0 ? '+' : ''}${formatCurrency(currencySummary.pnl)} P&L`,
+      metaColor: currencySummary.pnl >= 0 ? 'var(--accent)' : 'var(--red)',
+      pct: totalPortfolio > 0 ? (currencySummary.totalValue / totalPortfolio) * 100 : 0,
+      pnl: currencySummary.pnl },
+  ], [goldSummary, goldPrices?.antam, stockSummary, stocks.length, depositSummary, totalPortfolio, sbnSummary, reksadanaSummary, currencySummary])
 
 
   // ── New: Insights ───────────────────────────────────────────────────────
@@ -506,8 +540,9 @@ function PortfolioContent() {
     deposito:  { pct: investmentSections[2].pct, value: depositSummary.totalNominal },
     sbn:       { pct: investmentSections[3].pct, value: sbnSummary.totalNominal },
     reksadana: { pct: investmentSections[4].pct, pnl: reksadanaSummary.pnl, value: reksadanaSummary.totalValue },
+    valas:     { pct: investmentSections[5].pct, value: currencySummary.totalValue },
     total:     totalPortfolio,
-  }), [investmentSections, goldSummary, stockSummary, depositSummary, sbnSummary, reksadanaSummary, totalPortfolio])
+  }), [investmentSections, goldSummary, stockSummary, depositSummary, sbnSummary, reksadanaSummary, currencySummary, totalPortfolio])
 
   const visibleInsights = allInsights.filter(i => !dismissedInsights.includes(i.id))
 
@@ -521,6 +556,7 @@ function PortfolioContent() {
       if (title.includes('deposito'))                                map['Deposito'] = g
       if (title.includes('sbn') || title.includes('obligasi'))       map['SBN']      = g
       if (title.includes('reksadana') || title.includes('reksa'))    map['Reksadana']= g
+      if (title.includes('valas') || title.includes('dollar') || title.includes('dolar')) map['Valas'] = g
     }
     return map
   }, [goals])

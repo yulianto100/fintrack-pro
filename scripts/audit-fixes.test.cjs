@@ -184,7 +184,7 @@ test('dashboard values active deposits at principal and includes receivables',()
  const names=['depositValue','receivableValue','totalWealth'];
  const selected=c.body.statements.filter(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>names.includes(d.name.getText(ast))));
  const code=ts.transpileModule(selected.map(n=>n.getFullText(ast)).join('\n'),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
- const value=vm.runInNewContext(code+'\ntotalWealth',{useMemo:fn=>fn(),deposits:[{status:'active',nominal:100,finalValue:110}],loans:[{status:'active',remainingAmount:50}],walletTotal:0,goldValue:0,stockValue:0,sbnValue:0,reksadanaValue:0,cardDebt:0});
+ const value=vm.runInNewContext(code+'\ntotalWealth',{useMemo:fn=>fn(),deposits:[{status:'active',nominal:100,finalValue:110}],loans:[{status:'active',remainingAmount:50}],walletTotal:0,goldValue:0,stockValue:0,sbnValue:0,reksadanaValue:0,currencyValue:0,cardDebt:0});
  assert.equal(value,150);
 });
 test('goal savings includes card purchases like dashboard summaries',()=>{

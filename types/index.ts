@@ -179,6 +179,45 @@ export interface ReksadanaHolding {
   updatedAt: string
 }
 
+// ---- PORTFOLIO: FOREIGN CURRENCY (VALAS) ----
+export type CurrencyCode = 'USD' | 'SGD' | 'EUR' | 'JPY' | 'GBP' | 'AUD'
+
+export interface CurrencyHolding {
+  id: string
+  userId: string
+  currency: CurrencyCode
+  amount: number
+  /** Harga beli rata-rata dalam IDR per 1 unit mata uang. */
+  avgRate: number
+  buyDate?: string
+  notes?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface FxRate {
+  currency: CurrencyCode
+  /** Kurs mid-market dalam IDR per 1 unit mata uang. */
+  rate: number
+  change: number
+  changePercent: number
+  previousRate?: number
+  updatedAt: string
+  isStale?: boolean
+  source: 'zpi' | 'yahoo' | 'last-known'
+}
+
+export type FxRateMap = Partial<Record<CurrencyCode, FxRate>>
+
+export interface CurrencyWithValue extends CurrencyHolding {
+  currentRate: number
+  currentValue: number
+  costBasis: number
+  profitLoss: number
+  profitLossPercent: number
+  rateInfo?: FxRate
+}
+
 // ---- PORTFOLIO SUMMARY ----
 export interface PortfolioSummary {
   gold:      { totalGrams: number; totalValue: number; totalPnl: number; prices: GoldPriceMap }
@@ -186,6 +225,7 @@ export interface PortfolioSummary {
   deposits:  { totalNominal: number; totalFinalValue: number; count: number }
   sbn:       { totalNominal: number; totalNetReturn: number; count: number }
   reksadana: { totalValue: number; totalCost: number; totalPnl: number; count: number }
+  currencies: { totalValue: number; totalCost: number; totalPnl: number; count: number }
   totalNetWorth: number
 }
 
@@ -268,7 +308,7 @@ export interface ExportData {
   transactions: Transaction[]; categories: Category[]
   portfolio: {
     gold: GoldHolding[]; stocks: StockHolding[]; deposits: Deposit[]
-    sbn?: SBNHolding[]; reksadana?: ReksadanaHolding[]
+    sbn?: SBNHolding[]; reksadana?: ReksadanaHolding[]; currencies?: CurrencyHolding[]
   }
   exportedAt: string; userId: string
 }
